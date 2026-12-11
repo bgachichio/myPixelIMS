@@ -22,8 +22,8 @@ A "deploy" here is a signed GitHub release. Nothing runs on a server.
 ## Each release
 
 1. Phone tests in `docs/T0.md` pass (first release), and CI is green on `main`.
-2. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, commit (signed), push.
-3. Make and push a signed tag:
+2. Bump `versionCode` and `versionName` in `app/build.gradle.kts` on a branch, commit (signed), open a pull request and merge it once `gate` is green. `main` refuses direct pushes that have not passed the checks, force pushes and unsigned commits.
+3. Update your checkout (`git switch main && git pull`), then make and push a signed tag:
 
    ```bash
    git tag -s v1.0.0 -m "myPixelIMS v1.0.0" && git push origin v1.0.0
