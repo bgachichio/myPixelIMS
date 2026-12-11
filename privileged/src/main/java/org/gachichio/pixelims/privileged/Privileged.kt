@@ -65,7 +65,7 @@ object ShizukuGate {
         if (!installed) return Status.NOT_INSTALLED
         if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return Status.NOT_RUNNING
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return Status.NO_PERMISSION
-        if (SHIZUKU_CERT_SHA256.isNotEmpty() && certificateSha256(context) != SHIZUKU_CERT_SHA256) return Status.CERT_MISMATCH
+        if (SHIZUKU_CERT_SHA256.isNotEmpty() && normalise(certificateSha256(context)) != normalise(SHIZUKU_CERT_SHA256)) return Status.CERT_MISMATCH
         return Status.READY
     }
 
@@ -87,6 +87,9 @@ object ShizukuGate {
         Shizuku.addBinderReceivedListenerSticky { onChange() }
         Shizuku.addBinderDeadListener { onChange() }
     }
+
+    /** apksigner prints lower case with no colons; About shows upper case with colons. Compare either. */
+    private fun normalise(hex: String?): String = hex.orEmpty().replace(":", "").lowercase()
 
     fun certificateSha256(context: Context): String? = try {
         val info = context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES)
