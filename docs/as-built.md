@@ -14,3 +14,4 @@ Each line is where the build differs from the signed sheet, and why. Nothing her
 | D8 | Compose added `ProfileInstallReceiver`, a fifth exported component | Removed in the manifest (`tools:node="remove"`) | Exactly 4 exported components (T15) | none |
 | D9 | Kiswahili strings | Machine-drafted by the agent | No native speaker in the loop yet | native check before a public announcement |
 | D10 | Install screenshots in the README | Not yet: no screenshot exists until T0b runs on the phone | The UI has not been seen on a device | add after T0b |
+| D11 | OSV-Scanner over the dependency checksums | OSV-Scanner over `app/gradle.lockfile`, the locked release runtime classpath | The checksum file also lists the Android Gradle Plugin's own build-time libraries (netty, bouncycastle, guava), which never ship and only run on the build machine; they move when AGP is bumped | review AGP's advisories on each Monday update |

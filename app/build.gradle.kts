@@ -44,6 +44,10 @@ android {
         disable += "UseKtx"
     }
 }
+// Lock what ships, so osv-scanner checks the APK's own dependencies (app/gradle.lockfile).
+configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+    resolutionStrategy.activateDependencyLocking()
+}
 dependencies {
     implementation(project(":privileged"))
     implementation(libs.androidx.core.ktx)
