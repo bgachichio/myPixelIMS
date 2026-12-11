@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Package visibility for Shizuku only (no QUERY_ALL_PACKAGES). -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+    <!-- Runs inside the app process (INSTR_FLAG_NO_RESTART), so the safety net stays alive. -->
+    <instrumentation
+        android:name="org.gachichio.pixelims.privileged.BrokerInstrumentation"
+        android:targetPackage="${applicationId}" />
+    <application>
+        <!-- Exported component 3 of 4, guarded by Shizuku's own permission. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+</manifest>

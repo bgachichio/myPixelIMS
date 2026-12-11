@@ -1,0 +1,166 @@
+package org.gachichio.pixelims
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
+import java.security.MessageDigest
+import org.gachichio.pixelims.core.BrokerContract
+import org.gachichio.pixelims.core.BrokerRequest
+import org.gachichio.pixelims.privileged.ShizukuGate
+
+sealed interface Route {
+    data object Setup : Route
+
+    data object Home : Route
+
+    data class SimSettings(val subId: Int) : Route
+
+    data object Health : Route
+
+    data object Settings : Route
+
+    data object Support : Route
+}
+
+/** Settings the UI must redraw on: theme and text size (designer §12). */
+object UiPrefs {
+    var theme by mutableIntStateOf(0)
+    var fontScale by mutableStateOf(1f)
+
+    fun load() {
+        theme = Store.theme
+        fontScale = Store.fontScale
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        UiPrefs.load()
+        // An overlay app cannot steer a tap onto Apply or Undo (M7 row 8, T28).
+        window.decorView.filterTouchesWhenObscured = true
+        setContent { PimsTheme(UiPrefs.theme, UiPrefs.fontScale) { AppRoot() } }
+        handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Model.refresh(this)
+    }
+
+    /** "Tap to turn HD calls back on": the visible activity may start the foreground check. */
+    private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(Notifier.EXTRA_REAPPLY, false) == true) {
+            intent.removeExtra(Notifier.EXTRA_REAPPLY)
+            Notifier.cancelTapToRestore(this)
+            VerifyService.start(this, VerifyService.ACTION_REAPPLY)
+        }
+    }
+}
+
+/** Starts a check run for [request] in the foreground service and shows the Applying screen at once. */
+fun startApply(context: Context, request: BrokerRequest) {
+    Model.startRun(request.subId)
+    VerifyService.start(context, VerifyService.ACTION_APPLY, BrokerContract.encode(request))
+}
+
+fun startUndo(context: Context, subId: Int) = VerifyService.start(context, VerifyService.ACTION_UNDO, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+
+fun reportFailed(context: Context, subId: Int) =
+    VerifyService.start(context, VerifyService.ACTION_REPORT_FAILED, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+
+fun openUrl(context: Context, url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+fun copy(context: Context, label: String, text: String) =
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+
+fun openAppSettings(context: Context) = context.startActivity(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+)
+
+fun openShizuku(context: Context) {
+    val launch = context.packageManager.getLaunchIntentForPackage(ShizukuGate.SHIZUKU_PACKAGE)
+    if (launch != null) context.startActivity(launch) else openUrl(context, SHIZUKU_PLAY)
+}
+
+/** SHA-256 of this install's own signing certificate, shown in About "for updates" (M7 row 7). */
+fun ownFingerprint(context: Context): String = context.packageManager
+    .getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    .signingInfo
+    ?.apkContentsSigners
+    ?.firstOrNull()
+    ?.toByteArray()
+    ?.let { MessageDigest.getInstance("SHA-256").digest(it).joinToString(":") { b -> "%02X".format(b) } }
+    .orEmpty()
+
+const val SHIZUKU_PLAY = "https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api"
+const val REPO_URL = "https://github.com/bgachichio/myPixelIMS"
+const val AUTHOR_URL = "https://x.com/b_gachichio"
+const val PAYSTACK_URL = "https://paystack.shop/pay/gachichio"
+const val LIGHTNING = "gachichio@walletofsatoshi.com"
+const val BITCOIN = "bc1ptrd8ykgu046nkwjml4kvtke0vz6ga0cmhccmgkpspwuswrasjspqq6yfu6"
+
+/** The permissions Setup step 4 asks for (F5-8). */
+val RUNTIME_PERMISSIONS = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE, Manifest.permission.POST_NOTIFICATIONS)
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val stack = remember { mutableStateListOf<Route>(if (Store.setupDone) Route.Home else Route.Setup) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val permissions =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            Model.refresh(context)
+            refreshTick++
+        }
+    LaunchedEffect(refreshTick) { Model.refresh(context) }
+
+    fun go(r: Route) {
+        if (r == Route.Home) {
+            stack.clear()
+            stack.add(Route.Home)
+        } else {
+            stack.add(r)
+        }
+    }
+    BackHandler(enabled = stack.size > 1) { stack.removeAt(stack.lastIndex) }
+
+    Screens(
+        route = stack.last(),
+        go = ::go,
+        back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) },
+        askPermissions = { permissions.launch(RUNTIME_PERMISSIONS) },
+        finishSetup = {
+            Store.setupDone = true
+            stack.clear()
+            stack.add(Route.Home)
+        }
+    )
+}

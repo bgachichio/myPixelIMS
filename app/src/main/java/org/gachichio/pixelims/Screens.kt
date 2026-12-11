@@ -1,0 +1,1143 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package org.gachichio.pixelims
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.telephony.CarrierConfigManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.gachichio.pixelims.core.Allowlist
+import org.gachichio.pixelims.core.BrokerContract
+import org.gachichio.pixelims.core.BrokerRequest
+import org.gachichio.pixelims.core.Controls
+import org.gachichio.pixelims.core.FiveG
+import org.gachichio.pixelims.core.Masker
+import org.gachichio.pixelims.core.SafetyNet
+import org.gachichio.pixelims.core.Selection
+import org.gachichio.pixelims.core.Toggle
+import org.gachichio.pixelims.privileged.ShizukuGate
+
+// ---------------------------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions: () -> Unit, finishSetup: () -> Unit) {
+    val run = Model.run
+    val undone = remember(Model.events) { Store.pendingUndone() }
+    val key: Any =
+        when {
+            run != null && route != Route.Setup -> "run"
+            undone != null && route == Route.Home -> "undone"
+            else -> route
+        }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var review by remember { mutableStateOf<BrokerRequest?>(null) }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = route != Route.Setup,
+        drawerContent = {
+            ModalDrawerSheet {
+                Spacer(Modifier.statusBarsPadding().padding(top = 16.dp))
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(24.dp, 8.dp))
+
+                fun nav(r: Route) {
+                    scope.launch { drawer.close() }
+                    go(r)
+                }
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_home)) },
+                    selected = route == Route.Home,
+                    onClick = { nav(Route.Home) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Model.sims.forEach { s ->
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.nav_sim, s.info.carrier)) },
+                        selected = route == Route.SimSettings(s.info.subId),
+                        onClick = { nav(Route.SimSettings(s.info.subId)) },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_health)) },
+                    selected = route == Route.Health,
+                    onClick = { nav(Route.Health) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_settings)) },
+                    selected = route == Route.Settings,
+                    onClick = { nav(Route.Settings) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_support)) },
+                    selected = route == Route.Support,
+                    onClick = { nav(Route.Support) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                val ctx = LocalContext.current
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_github)) },
+                    selected = false,
+                    onClick = { openUrl(ctx, REPO_URL) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                SignOff(Modifier.padding(24.dp).navigationBarsPadding())
+            }
+        }
+    ) {
+        AnimatedContent(
+            targetState = key,
+            transitionSpec = {
+                (
+                    fadeIn(tween(Motion.SCREEN_MS, easing = Motion.decelerate)) +
+                        slideInHorizontally(tween(Motion.SCREEN_MS, easing = Motion.decelerate)) { it / 10 }
+                    ) togetherWith
+                    fadeOut(tween(Motion.SCREEN_MS / 2))
+            },
+            label = "screen"
+        ) { k ->
+            val menu: () -> Unit = { scope.launch { drawer.open() } }
+            when (k) {
+                "run" -> run?.let { ApplyingScreen(it) }
+                "undone" -> undone?.let { UndoneScreen(it.subId, it.reason) }
+                Route.Setup -> SetupScreen(askPermissions, finishSetup)
+                Route.Home -> HomeScreen(menu, go) { review = it }
+                is Route.SimSettings -> SimSettingsScreen(k.subId, back) { review = it }
+                Route.Health -> HealthScreen(back)
+                Route.Settings -> SettingsScreen(back)
+                Route.Support -> SupportScreen(back)
+            }
+        }
+    }
+    review?.let { r -> ReviewSheet(r, onDismiss = { review = null }) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Building blocks
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun Page(
+    title: String,
+    onMenu: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
+    bottom: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                onBack != null -> IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.a_back)) }
+                onMenu != null -> IconButton(onClick = onMenu) { Icon(painterResource(R.drawable.ic_menu), stringResource(R.string.a_menu)) }
+                else -> Spacer(Modifier.width(16.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+            onSettings?.let { IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.nav_settings)) } }
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = {
+                content()
+                Spacer(Modifier.padding(bottom = 24.dp))
+            }
+        )
+        bottom?.let { Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) { it() } }
+            ?: Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+@Composable
+private fun Card(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = color,
+        modifier = modifier.fillMaxWidth().let { m -> onClick?.let { m.clickable(role = Role.Button, onClick = it) } ?: m }
+    ) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content) }
+}
+
+@Composable
+private fun Tag(text: String, fg: Color, bg: Color) {
+    Text(
+        text,
+        color = fg,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.background(bg, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun statusColours(s: SimStatus): Pair<Color, Color> {
+    val t = LocalTones.current
+    val c = MaterialTheme.colorScheme
+    return when (s) {
+        SimStatus.CHECKED -> c.primary to c.primaryContainer
+        SimStatus.ACTIVE, SimStatus.APPLYING, SimStatus.WAITING -> t.amber to t.amberC
+        SimStatus.ROLLED_BACK, SimStatus.OWED -> t.coral to t.coralC
+        SimStatus.STOCK -> c.onSurfaceVariant to c.surfaceContainerHighest
+    }
+}
+
+@Composable
+private fun Body(text: String, modifier: Modifier = Modifier) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+
+@Composable
+private fun Title(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun Section(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(top = 12.dp, start = 4.dp).semantics { heading() }
+)
+
+@Composable
+private fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(text) }
+
+@Composable
+fun SignOff(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    Text(
+        stringResource(R.string.signoff),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = modifier.fillMaxWidth().clickable(role = Role.Button) { openUrl(ctx, AUTHOR_URL) }.padding(8.dp)
+    )
+}
+
+/** The status ring: one arc for progress, one quiet pulse on success (motion table). */
+@Composable
+private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Composable () -> Unit) {
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val sweep by animateFloatAsState(progress, tween(600, easing = Motion.decelerate), label = "ring")
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(pulse) {
+        if (pulse) {
+            scale.animateTo(1.06f, tween(180, easing = Motion.standard))
+            scale.animateTo(1f, tween(320, easing = Motion.decelerate))
+        }
+    }
+    Box(Modifier.size(168.dp).scale(scale.value), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = 10.dp.toPx()
+            drawCircle(track, style = Stroke(w))
+            drawArc(colour, -90f, 360f * sweep, false, style = Stroke(w, cap = StrokeCap.Round))
+        }
+        center()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Setup: four steps, once (mock-up screen 1)
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
+    val ctx = LocalContext.current
+    val shizuku = Model.shizuku
+    val installed = shizuku != ShizukuGate.Status.NOT_INSTALLED
+    val running = installed && shizuku != ShizukuGate.Status.NOT_RUNNING
+    val allowed = shizuku == ShizukuGate.Status.READY || shizuku == ShizukuGate.Status.CERT_MISMATCH
+    val perms = RUNTIME_PERMISSIONS.all { Phone.granted(ctx, it) }
+    Page(stringResource(R.string.app_name), bottom = {
+        Primary(stringResource(R.string.setup_done), enabled = allowed && perms, onClick = finish)
+    }) {
+        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 8.dp))
+        Body(stringResource(R.string.setup_sub))
+        SetupStep(1, stringResource(R.string.setup_1), stringResource(R.string.setup_1_h), installed, stringResource(R.string.setup_1_a)) {
+            openUrl(ctx, SHIZUKU_PLAY)
+        }
+        SetupStep(2, stringResource(R.string.setup_2), stringResource(R.string.setup_2_h), running, stringResource(R.string.setup_2_a)) { openShizuku(ctx) }
+        SetupStep(3, stringResource(R.string.setup_3), stringResource(R.string.setup_3_h), allowed, stringResource(R.string.setup_3_a)) {
+            ShizukuGate.requestPermission { Model.refresh(ctx) }
+        }
+        SetupStep(4, stringResource(R.string.setup_4), stringResource(R.string.setup_4_h), perms, stringResource(R.string.setup_4_a), askPermissions)
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (perms && !nm.canUseFullScreenIntent()) {
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:${ctx.packageName}".toUri()))
+            }) { Text(stringResource(R.string.setup_fsi)) }
+        }
+        Card(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Body(stringResource(R.string.setup_promise))
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(n: Int, title: String, hint: String, done: Boolean, action: String, onAction: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Card {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(32.dp).background(if (done) c.primary else c.surfaceContainerHighest, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (done) {
+                    Icon(painterResource(R.drawable.ic_check), stringResource(R.string.a_done), tint = c.onPrimary, modifier = Modifier.size(18.dp))
+                } else {
+                    Text("$n", fontFamily = FontFamily.Monospace)
+                }
+            }
+            Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                Title(title)
+                Body(hint)
+                if (!done) TextButton(onClick = onAction, modifier = Modifier.padding(top = 2.dp)) { Text(action) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Home (mock-up screen 2), with the Blocked card (F5-8)
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerRequest) -> Unit) {
+    val ctx = LocalContext.current
+    val sims = Model.sims
+    var current by remember { mutableIntStateOf(-1) }
+    val sim = sims.firstOrNull { it.info.subId == current } ?: sims.firstOrNull()
+    var callCheck by remember { mutableStateOf(false) }
+    val blocked = Model.blocked(ctx)
+
+    Page(stringResource(R.string.app_name), onMenu = menu, onSettings = { go(Route.Settings) }) {
+        if (sims.size > 1) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                sims.forEachIndexed { i, s ->
+                    SegmentedButton(
+                        selected = s == sim,
+                        onClick = { current = s.info.subId },
+                        shape = SegmentedButtonDefaults.itemShape(i, sims.size)
+                    ) { Text(s.info.carrier, maxLines = 1) }
+                }
+            }
+        }
+        if (sim == null) {
+            Card {
+                Title(stringResource(R.string.home_no_sim))
+                Body(stringResource(R.string.home_no_sim_h))
+            }
+        } else {
+            val (fg, bg) = statusColours(sim.status)
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val progress =
+                    when (sim.status) {
+                        SimStatus.CHECKED -> 1f
+                        SimStatus.ACTIVE -> 0.75f
+                        SimStatus.OWED -> 0.25f
+                        else -> 0f
+                    }
+                Ring(progress, fg, pulse = sim.status == SimStatus.CHECKED) {
+                    Icon(painterResource(R.drawable.ic_call), null, tint = fg, modifier = Modifier.size(44.dp))
+                }
+                Spacer(Modifier.padding(top = 12.dp))
+                Tag(stringResource(Text.status(sim.status)), fg, bg)
+                Text(
+                    stringResource(
+                        when (sim.status) {
+                            SimStatus.ACTIVE, SimStatus.CHECKED -> R.string.home_on
+                            SimStatus.OWED -> R.string.home_owed
+                            SimStatus.WAITING -> R.string.home_waiting
+                            else -> R.string.home_off
+                        }
+                    ),
+                    style = MaterialTheme.typography.headlineLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+                Body(
+                    stringResource(
+                        when (sim.status) {
+                            SimStatus.ACTIVE -> R.string.home_on_active
+                            SimStatus.CHECKED -> R.string.home_on_checked
+                            SimStatus.OWED -> R.string.home_owed_h
+                            SimStatus.WAITING -> R.string.home_waiting_h
+                            else -> R.string.home_off_h
+                        }
+                    ),
+                    Modifier.padding(top = 4.dp)
+                )
+            }
+            blocked?.let { b ->
+                val (t, a) = Text.blocked(b)
+                Card(color = LocalTones.current.coralC) {
+                    Text(stringResource(t), style = MaterialTheme.typography.titleMedium, color = LocalTones.current.coral)
+                    TextButton(onClick = { blockedAction(ctx, b) }) { Text(stringResource(a)) }
+                }
+            }
+            val preset = sim.info.preset
+            when (sim.status) {
+                SimStatus.STOCK ->
+                    if (preset != null) {
+                        Primary(stringResource(R.string.home_apply, preset.carrier), enabled = blocked == null) {
+                            review(BrokerRequest.ApplyPreset(sim.info.subId, preset.id))
+                        }
+                    } else {
+                        Primary(stringResource(R.string.home_choose), enabled = blocked == null) { go(Route.SimSettings(sim.info.subId)) }
+                    }
+
+                SimStatus.ACTIVE -> Primary(stringResource(R.string.home_check)) { callCheck = true }
+
+                SimStatus.WAITING -> Primary(stringResource(R.string.home_turn_back), enabled = blocked == null) {
+                    VerifyService.start(ctx, VerifyService.ACTION_REAPPLY)
+                }
+
+                SimStatus.CHECKED ->
+                    OutlinedButton(onClick = { go(Route.SimSettings(sim.info.subId)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(stringResource(R.string.home_change))
+                    }
+
+                else -> Unit
+            }
+            if (sim.status == SimStatus.ACTIVE || sim.status == SimStatus.CHECKED) {
+                TextButton(onClick = { startUndo(ctx, sim.info.subId) }, enabled = blocked == null, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.home_undo))
+                }
+            }
+        }
+        Section(stringResource(R.string.home_sims))
+        sims.forEach { s ->
+            val (fg, bg) = statusColours(s.status)
+            Card(onClick = { go(Route.SimSettings(s.info.subId)) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Title(stringResource(R.string.home_sim_row, s.info.carrier, if (s.info.embedded) "eSIM" else "SIM ${s.info.slot + 1}"))
+                        Body(
+                            s.info.preset?.let { p -> stringResource(R.string.home_preset_ready, features(p.selection)) }
+                                ?: stringResource(R.string.home_no_preset)
+                        )
+                    }
+                    Tag(stringResource(Text.status(s.status)), fg, bg)
+                }
+            }
+        }
+        TextButton(onClick = { go(Route.Health) }, modifier = Modifier.fillMaxWidth()) {
+            val todo = healthTodo(ctx)
+            Text(if (todo == 0) stringResource(R.string.home_health_ok) else stringResource(R.string.home_health_todo, todo))
+        }
+        SignOff()
+    }
+    if (callCheck && sim != null) CallCheckSheet(sim.info.subId) { callCheck = false }
+}
+
+@Composable
+private fun features(s: Selection): String {
+    val parts = s.toggles.filter { it != Toggle.USSD_CS }.map { stringResource(Text.toggle(it)) } +
+        listOfNotNull(if (s.fiveG != FiveG.CARRIER_DEFAULT) stringResource(R.string.g5_short) else null)
+    return parts.joinToString(", ")
+}
+
+private fun blockedAction(ctx: Context, b: Blocked) {
+    when (b) {
+        Blocked.SHIZUKU_MISSING -> openUrl(ctx, SHIZUKU_PLAY)
+        Blocked.SHIZUKU_STOPPED -> openShizuku(ctx)
+        Blocked.SHIZUKU_PERMISSION -> ShizukuGate.requestPermission { Model.refresh(ctx) }
+        Blocked.PHONE_PERMISSION, Blocked.CALL_PERMISSION -> openAppSettings(ctx)
+        Blocked.CERT_MISMATCH, Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/issues")
+        Blocked.IN_CALL -> Model.refresh(ctx)
+        Blocked.CLEAR_OWED -> ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+private fun healthTodo(ctx: Context): Int =
+    Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Phone.wirelessDebuggingOn(ctx)) 1 else 0) + Phone.foreignCarrierApps(ctx).size
+
+// ---------------------------------------------------------------------------------------------
+// Review sheet: generated from the same table the broker uses (S4-9)
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val sim = Phone.sim(ctx, request.subId) ?: return onDismiss()
+    val selection = BrokerContract.selection(request)
+    val keys = BrokerContract.keysToWrite(request)
+    val live = remember(request) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(
+            Modifier.padding(horizontal = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                if (selection ==
+                    null
+                ) {
+                    stringResource(R.string.r_clear_title, sim.carrier)
+                } else {
+                    pluralStringResource(R.plurals.r_title, keys.size, keys.size, sim.carrier)
+                },
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Body(stringResource(R.string.r_sub, sim.mccMnc.take(3) + "-" + sim.mccMnc.drop(3)))
+            keys.forEach { (k, v) ->
+                @Suppress("DEPRECATION")
+                val before = live?.get(k)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                    Text("${show(before)} → ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(show(v), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            val code = sim.checkCode
+            Card(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Body(if (code != null) stringResource(R.string.r_ussd, code) else stringResource(R.string.r_no_ussd))
+                Body(stringResource(R.string.r_not_written))
+                Body(stringResource(R.string.r_112))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
+                Button(
+                    onClick = {
+                        startApply(ctx, request)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply, keys.size)) }
+            }
+        }
+    }
+}
+
+private fun show(v: Any?): String = when (v) {
+    null -> "-"
+    is IntArray -> v.joinToString(",", "[", "]")
+    is Boolean -> if (v) "on" else "off"
+    else -> v.toString()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Applying (screen 4): 90 s for steps 1 to 3, then Brian's own check with no timer
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun ApplyingScreen(run: RunState) {
+    val ctx = LocalContext.current
+    val sim = Model.sims.firstOrNull { it.info.subId == run.subId }?.info
+    var left by remember(run.startedAt) { mutableIntStateOf(Motion.DEADLINE_S) }
+    LaunchedEffect(run.startedAt, run.finished) {
+        while (run.finished == null && left > 0) {
+            left = (Motion.DEADLINE_S - ((android.os.SystemClock.elapsedRealtime() - run.startedAt) / 1000).toInt()).coerceAtLeast(0)
+            delay(1_000)
+        }
+    }
+    val passed = run.finished == SafetyNet.Verdict.Pass
+    val done = listOf(run.write, run.register, run.ussd).count { it == StepState.PASSED || it == StepState.SKIPPED }
+    val tones = LocalTones.current
+    Page(stringResource(R.string.app_name), bottom = {
+        when {
+            passed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Primary(stringResource(R.string.a_all_worked)) {
+                    Store.setChecked(run.subId)
+                    Model.clearRun()
+                    Model.refresh(ctx)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            Model.clearRun()
+                            reportFailed(ctx, run.subId)
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text(stringResource(R.string.a_failed), maxLines = 1) }
+                    TextButton(onClick = { Model.clearRun() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.a_later)) }
+                }
+            }
+
+            run.finished == null && run.write == StepState.FAILED && run.note != null ->
+                Primary(stringResource(R.string.ok)) { Model.clearRun() }
+
+            else -> Unit
+        }
+    }) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Ring(if (passed) 1f else done / 4f, if (passed) MaterialTheme.colorScheme.primary else tones.amber, pulse = passed) {
+                Text(
+                    if (passed) "3/4" else "%d:%02d".format(left / 60, left % 60),
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
+            Text(
+                stringResource(if (passed) R.string.ap_your_turn else R.string.ap_title),
+                style = MaterialTheme.typography.headlineLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            Body(if (passed) stringResource(R.string.ap_your_turn_h) else pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S))
+        }
+        Step(1, stringResource(R.string.ap_1), stringResource(R.string.ap_1_h), run.write)
+        Step(2, stringResource(R.string.ap_2), stringResource(R.string.ap_2_h), run.register)
+        Step(
+            3,
+            stringResource(R.string.ap_3),
+            sim?.checkCode?.let { stringResource(R.string.ap_3_h, it) } ?: stringResource(R.string.ap_3_skip),
+            run.ussd
+        )
+        Step(4, stringResource(R.string.ap_4), stringResource(R.string.ap_4_h), if (passed) StepState.RUNNING else StepState.WAITING)
+        run.note?.let { Card(color = tones.coralC) { Body(brokerNote(it)) } }
+    }
+}
+
+@Composable
+private fun brokerNote(code: String): String = stringResource(
+    when (code) {
+        org.gachichio.pixelims.privileged.BrokerInstrumentation.ERR_IN_CALL -> R.string.note_in_call
+        org.gachichio.pixelims.privileged.BrokerInstrumentation.ERR_ECBM -> R.string.note_ecbm
+        else -> if (code.startsWith("route closed")) R.string.note_route else R.string.note_failed
+    }
+)
+
+@Composable
+private fun Step(n: Int, title: String, hint: String, state: StepState) {
+    val c = MaterialTheme.colorScheme
+    val tones = LocalTones.current
+    val (bg, fg) =
+        when (state) {
+            StepState.PASSED, StepState.SKIPPED -> c.primary to c.onPrimary
+            StepState.FAILED -> tones.coral to c.surface
+            StepState.RUNNING -> tones.amberC to tones.amber
+            StepState.WAITING -> c.surfaceContainerHighest to c.onSurfaceVariant
+        }
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
+                when (state) {
+                    StepState.PASSED, StepState.SKIPPED -> Icon(
+                        painterResource(R.drawable.ic_check),
+                        stringResource(R.string.a_done),
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+
+                    StepState.FAILED -> Icon(
+                        painterResource(R.drawable.ic_close),
+                        stringResource(R.string.a_failed_step),
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+
+                    else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
+                }
+            }
+            Column(Modifier.padding(start = 14.dp)) {
+                Title(title)
+                Body(hint)
+            }
+        }
+    }
+}
+
+/** Step 4 from Home: the same three answers as on the Applying screen. */
+@Composable
+private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.ap_your_turn), style = MaterialTheme.typography.headlineSmall)
+            Body(stringResource(R.string.ap_your_turn_h))
+            Primary(stringResource(R.string.a_all_worked)) {
+                Store.setChecked(subId)
+                Model.refresh(ctx)
+                onDismiss()
+            }
+            OutlinedButton(
+                onClick = {
+                    reportFailed(ctx, subId)
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) { Text(stringResource(R.string.a_failed)) }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Text(stringResource(R.string.a_later)) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Undone (screen 6)
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun UndoneScreen(subId: Int, reason: String) {
+    val ctx = LocalContext.current
+    val tones = LocalTones.current
+    val carrier = Model.sims.firstOrNull { it.info.subId == subId }?.info?.carrier.orEmpty()
+    Page(stringResource(R.string.app_name), bottom = {
+        Primary(stringResource(R.string.ok)) {
+            Store.dismissUndone()
+            Model.refresh(ctx)
+        }
+    }) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Ring(1f, tones.coral, pulse = false) { Icon(painterResource(R.drawable.ic_back), null, tint = tones.coral, modifier = Modifier.size(44.dp)) }
+            Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
+            Text(stringResource(R.string.u_title), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 10.dp))
+            Body(stringResource(R.string.u_sub))
+        }
+        Card {
+            Title(stringResource(R.string.u_why))
+            Body(Text.reasonOf(reason)?.let { stringResource(it) } ?: reason)
+            Body(carrier)
+        }
+        Card {
+            Title(stringResource(R.string.u_next))
+            Body(stringResource(R.string.u_next_h))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SIM settings (screen 7): 11 controls, dependent switches, the 5G segmented control
+// ---------------------------------------------------------------------------------------------
+
+private val MAIN = listOf(Toggle.VOLTE, Toggle.VIDEO, Toggle.USSD_CS)
+private val ADVANCED =
+    listOf(Toggle.VONR, Toggle.WIFI_CALLING, Toggle.WIFI_CALLING_ABROAD, Toggle.BACKUP_CALLING, Toggle.CALL_FORWARDING_4G, Toggle.LTE_PLUS_ICON, Toggle.SHOW_4G)
+
+/** Turning a parent off turns its dependants off with it. */
+private fun normalise(s: Selection): Selection {
+    var t = s.toggles
+    repeat(Toggle.entries.size) { t = t.filter { Controls.parentOn(it, s.copy(toggles = t)) }.toSet() }
+    return s.copy(toggles = t)
+}
+
+@Composable
+private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerRequest) -> Unit) {
+    val ctx = LocalContext.current
+    val sim = Model.sims.firstOrNull { it.info.subId == subId }?.info
+    if (sim == null) {
+        Page(stringResource(R.string.nav_home), onBack = back) { Body(stringResource(R.string.home_no_sim_h)) }
+        return
+    }
+    val stored = Store.stored(subId)?.takeIf { sim.matches(it) }
+    val initial = stored?.let { BrokerContract.selection(it.request) } ?: Selection(emptySet())
+    val preset = sim.preset
+    var sel by remember(subId) { mutableStateOf(initial) }
+    var advanced by remember { mutableStateOf(sel.toggles.any { it in ADVANCED }) }
+    val changed = sel != initial
+    val lockedUssd = preset != null
+
+    Page(stringResource(R.string.sim_title, sim.carrier), onBack = back, bottom = {
+        if (changed) {
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.inverseSurface) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val n = Toggle.entries.count { (it in sel.toggles) != (it in initial.toggles) } + if (sel.fiveG != initial.fiveG) 1 else 0
+                    Text(
+                        stringResource(R.string.sim_changed, n),
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            review(if (sel.isEmpty) BrokerRequest.Clear(subId) else BrokerRequest.ApplyMask(subId, Controls.encode(sel)))
+                        },
+                        enabled = Model.blocked(ctx) == null,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) { Text(stringResource(R.string.sim_review)) }
+                }
+            }
+        }
+    }) {
+        Body(
+            preset?.let { stringResource(R.string.sim_preset, it.carrier) } ?: stringResource(R.string.sim_no_preset)
+        )
+        if (preset != null && sel != preset.selection) {
+            FilledTonalButton(onClick = { sel = preset.selection }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sim_use_preset)) }
+        }
+        Section(stringResource(R.string.sim_main))
+        Card {
+            MAIN.forEach { t ->
+                ToggleRow(t, sel, locked = t == Toggle.USSD_CS && lockedUssd && Toggle.VOLTE in sel.toggles) { on ->
+                    sel = normalise(
+                        sel.copy(toggles = if (on) sel.toggles + t else sel.toggles - t).let { s ->
+                            if (t == Toggle.VOLTE && on && lockedUssd) s.copy(toggles = s.toggles + Toggle.USSD_CS) else s
+                        }
+                    )
+                }
+            }
+            Title(stringResource(R.string.c_5g))
+            Body(stringResource(R.string.h_5g))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                FiveG.entries.forEachIndexed { i, f ->
+                    SegmentedButton(
+                        selected = sel.fiveG == f,
+                        onClick = { sel = normalise(sel.copy(fiveG = f)) },
+                        shape = SegmentedButtonDefaults.itemShape(i, FiveG.entries.size)
+                    ) { Text(stringResource(Text.fiveG(f)), maxLines = 1, fontSize = 13.sp) }
+                }
+            }
+        }
+        TextButton(onClick = { advanced = !advanced }) { Text(stringResource(if (advanced) R.string.sim_adv_hide else R.string.sim_adv_show)) }
+        AnimatedVisibility(
+            advanced,
+            enter = expandVertically(tween(Motion.SCREEN_MS, easing = Motion.standard)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Card {
+                ADVANCED.forEach { t ->
+                    ToggleRow(t, sel, locked = false) { on -> sel = normalise(sel.copy(toggles = if (on) sel.toggles + t else sel.toggles - t)) }
+                }
+            }
+        }
+        if (stored != null) {
+            TextButton(onClick = { review(BrokerRequest.Clear(subId)) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sim_undo_all)) }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(t: Toggle, sel: Selection, locked: Boolean, onChange: (Boolean) -> Unit) {
+    val enabled = !locked && Controls.parentOn(t, sel)
+    val on = t in sel.toggles
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!on) }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(Text.toggle(t)),
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled || locked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Body(stringResource(if (locked) R.string.h_locked else Text.toggleHint(t)))
+        }
+        Switch(checked = on, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Health (screen 8): what was checked, and what is not tested
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun HealthScreen(back: () -> Unit) {
+    val ctx = LocalContext.current
+    var preview by remember { mutableStateOf<String?>(null) }
+    val save =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            val text = preview
+            if (uri != null && text != null) ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+            preview = null
+        }
+    val events = Model.events
+    val sims = Model.sims
+    Page(stringResource(R.string.nav_health), onBack = back) {
+        Section(stringResource(R.string.he_checked))
+        sims.forEach { s ->
+            val last =
+                events.lastOrNull {
+                    it.subId == s.info.subId &&
+                        (it.outcome == Store.OUTCOME_ACTIVE || it.outcome == Store.OUTCOME_REAPPLIED || it.outcome == Store.OUTCOME_DAILY_OK)
+                }
+            HealthRow(
+                stringResource(R.string.he_ims, s.info.carrier),
+                last?.let { stringResource(R.string.he_last, java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))) }
+                    ?: stringResource(R.string.he_never),
+                ok = last != null
+            )
+        }
+        sims.filter { it.status == SimStatus.ACTIVE }.forEach {
+            HealthRow(stringResource(R.string.he_call_check, it.info.carrier), stringResource(R.string.he_call_check_h), ok = false)
+        }
+        HealthRow(
+            stringResource(R.string.he_debug),
+            stringResource(if (Phone.wirelessDebuggingOn(ctx)) R.string.he_debug_on else R.string.he_debug_off),
+            ok = !Phone.wirelessDebuggingOn(ctx)
+        )
+        val foreign = Phone.foreignCarrierApps(ctx)
+        HealthRow(
+            stringResource(R.string.he_foreign),
+            if (foreign.isEmpty()) stringResource(R.string.he_foreign_none) else stringResource(R.string.he_foreign_some, foreign.joinToString()),
+            ok = foreign.isEmpty()
+        )
+        HealthRow(stringResource(R.string.he_reapply), stringResource(if (Store.reapply) R.string.he_reapply_on else R.string.he_reapply_off), ok = true)
+
+        Section(stringResource(R.string.he_not_tested))
+        sims.forEach { s ->
+            val cfg =
+                Phone.liveConfig(
+                    ctx,
+                    s.info.subId,
+                    CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL,
+                    CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
+                )
+            val imsFirst = cfg?.getBoolean(CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL)
+            val smsIms = cfg?.getBoolean(CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL)
+            HealthRow(
+                stringResource(R.string.he_112, s.info.carrier),
+                stringResource(if (imsFirst == true) R.string.he_112_ims else R.string.he_112_cs),
+                ok = null
+            )
+            HealthRow(
+                stringResource(R.string.he_sms, s.info.carrier),
+                stringResource(if (smsIms == true) R.string.he_sms_ims else R.string.he_sms_cs),
+                ok = null
+            )
+        }
+        HealthRow(stringResource(R.string.he_rcs), stringResource(R.string.he_rcs_h), ok = null)
+        OutlinedButton(onClick = { preview = report(ctx) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.he_report))
+        }
+    }
+    preview?.let { text ->
+        ModalBottomSheet(onDismissRequest = { preview = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.he_preview), style = MaterialTheme.typography.headlineSmall)
+                Body(stringResource(R.string.he_preview_h))
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Text(
+                        text,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                    )
+                }
+                Primary(stringResource(R.string.he_save)) { save.launch("mypixelims-report.txt") }
+                Spacer(Modifier.padding(bottom = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthRow(title: String, hint: String, ok: Boolean?) {
+    val c = MaterialTheme.colorScheme
+    val tones = LocalTones.current
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val (bg, icon) =
+                when (ok) {
+                    true -> c.primary to R.drawable.ic_check
+                    false -> tones.amber to R.drawable.ic_info
+                    null -> c.surfaceContainerHighest to R.drawable.ic_info
+                }
+            Box(Modifier.size(28.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), null, tint = if (ok == null) c.onSurfaceVariant else c.surface, modifier = Modifier.size(16.dp))
+            }
+            Column(Modifier.padding(start = 14.dp)) {
+                Title(title)
+                Body(hint)
+            }
+        }
+    }
+}
+
+/** The diagnostics report: app-side reads only, masked by pattern, previewed before it is saved (T20). */
+private fun report(ctx: Context): String {
+    val b = StringBuilder()
+    b.appendLine("myPixelIMS ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    b.appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), patch ${Build.VERSION.SECURITY_PATCH}, ${Build.MODEL}")
+    b.appendLine("Shizuku: ${Model.shizuku}")
+    Model.sims.forEach { s ->
+        b.appendLine("SIM slot ${s.info.slot + 1}: ${s.info.carrier} ${s.info.mccMnc} ${s.status}")
+        val live = Phone.liveConfig(ctx, s.info.subId, *Allowlist.KEYS.keys.toTypedArray())
+        Allowlist.KEYS.keys.forEach { k ->
+            @Suppress("DEPRECATION")
+            b.appendLine("  $k = ${show(live?.get(k))}")
+        }
+    }
+    b.appendLine("History (outcome, reason):")
+    Model.events.takeLast(20).forEach {
+        b.appendLine("  ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))} sub ${it.subId}: ${it.outcome}, ${it.reason}")
+    }
+    return Masker.mask(b.toString())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings (screen 9) and Support (screen 10)
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun SettingsScreen(back: () -> Unit) {
+    val ctx = LocalContext.current
+    var reapply by remember { mutableStateOf(Store.reapply) }
+    Page(stringResource(R.string.nav_settings), onBack = back) {
+        Section(stringResource(R.string.st_look))
+        Card {
+            Title(stringResource(R.string.st_theme))
+            val themes = listOf(R.string.st_auto, R.string.st_light, R.string.st_dark)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                themes.forEachIndexed { i, label ->
+                    SegmentedButton(selected = UiPrefs.theme == i, onClick = {
+                        Store.theme = i
+                        UiPrefs.theme = i
+                    }, shape = SegmentedButtonDefaults.itemShape(i, themes.size)) { Text(stringResource(label)) }
+                }
+            }
+            Title(stringResource(R.string.st_text))
+            val scales = listOf(0.9375f, 1f, 1.125f, 1.25f)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                scales.forEachIndexed { i, f ->
+                    SegmentedButton(selected = UiPrefs.fontScale == f, onClick = {
+                        Store.fontScale = f
+                        UiPrefs.fontScale = f
+                    }, shape = SegmentedButtonDefaults.itemShape(i, scales.size)) { Text("A", fontSize = (12 + i * 3).sp) }
+                }
+            }
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, "package:${ctx.packageName}".toUri()))
+            }) { Text(stringResource(R.string.st_language)) }
+        }
+        Section(stringResource(R.string.st_behaviour))
+        Card {
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Switch) {
+                    reapply = !reapply
+                    Store.reapply = reapply
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Title(stringResource(R.string.he_reapply))
+                    Body(stringResource(R.string.st_reapply_h))
+                }
+                Switch(checked = reapply, onCheckedChange = null)
+            }
+        }
+        Section(stringResource(R.string.st_about))
+        Card {
+            Body(stringResource(R.string.st_version, BuildConfig.VERSION_NAME))
+            Body(stringResource(R.string.st_fingerprint))
+            Text(ownFingerprint(ctx), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Body(stringResource(R.string.st_credit))
+            TextButton(onClick = { openUrl(ctx, REPO_URL) }) { Text(stringResource(R.string.nav_github)) }
+        }
+        SignOff()
+    }
+}
+
+@Composable
+private fun SupportScreen(back: () -> Unit) {
+    val ctx = LocalContext.current
+    Page(stringResource(R.string.nav_support), onBack = back) {
+        Body(stringResource(R.string.sp_sub))
+        Card(onClick = { openUrl(ctx, PAYSTACK_URL) }) {
+            Title(stringResource(R.string.sp_paystack))
+            Body(stringResource(R.string.sp_paystack_h))
+        }
+        Card {
+            Title(stringResource(R.string.sp_lightning))
+            Text(LIGHTNING, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { copy(ctx, "Lightning", LIGHTNING) }) { Text(stringResource(R.string.sp_copy), maxLines = 1) }
+                OutlinedButton(onClick = { openUrl(ctx, "lightning:$LIGHTNING") }) { Text(stringResource(R.string.sp_wallet), maxLines = 1) }
+            }
+        }
+        Card {
+            Title(stringResource(R.string.sp_bitcoin))
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Text(BITCOIN, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { copy(ctx, "Bitcoin", BITCOIN) }) { Text(stringResource(R.string.sp_copy), maxLines = 1) }
+                OutlinedButton(onClick = { openUrl(ctx, "bitcoin:$BITCOIN") }) { Text(stringResource(R.string.sp_wallet), maxLines = 1) }
+            }
+        }
+        SignOff()
+    }
+}

@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>myPixelIMS: mock-up v4, interactive, for sign-off</title>
+<style>
+:root{--pbg:#f3f2ef;--pink:#1b1a18;--pink2:#55524c;--pline:#d9d4cc;--sheet:cubic-bezier(.32,.72,0,1);--std:cubic-bezier(.2,0,0,1);--dec:cubic-bezier(.05,.7,.1,1);--acc:cubic-bezier(.3,0,.8,.15)}
+@media (prefers-color-scheme:dark){:root{--pbg:#111110;--pink:#efece6;--pink2:#b3ada4;--pline:#34322e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--pbg);color:var(--pink);font:400 1rem/1.55 Inter,"Roboto Flex",system-ui,sans-serif}
+main{max-width:80rem;margin:0 auto;padding:2.5rem 1.5rem 4rem}
+h1{font-size:clamp(1.4rem,3.4vw,1.9rem);line-height:1.25;margin:0 0 .5rem;font-weight:600}
+h2{font-size:1.15rem;margin:3rem 0 .75rem;font-weight:600}
+p.lead{max-width:52rem;color:var(--pink2);margin:0}
+.wrap{display:flex;gap:2.5rem;flex-wrap:wrap;align-items:flex-start;margin-top:1.75rem}
+.panel{flex:1;min-width:18rem;max-width:34rem}
+.panel h3{font-size:1rem;margin:0 0 .5rem;font-weight:600}
+.ctl{display:flex;gap:.4rem;flex-wrap:wrap;margin:.25rem 0 1.25rem}
+.ctl button,.jump button{font:500 .85rem/1 Inter,system-ui,sans-serif;border:1px solid var(--pline);background:transparent;color:var(--pink);border-radius:999px;padding:.55rem .9rem;min-height:2.5rem;cursor:pointer}
+.ctl button[aria-pressed=true],.jump button[aria-current=true]{background:#C9F2E9;color:#00332C;border-color:#7fcab9}
+.jump{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.4rem;margin-bottom:1.25rem}
+.jump button{border-radius:12px;text-align:left}
+.cap{border-top:1px solid var(--pline);padding-top:1rem;font-size:.92rem;color:var(--pink2);min-height:7rem}
+.cap b{color:var(--pink)}
+table.dec{border-collapse:collapse;font-size:.88rem;width:100%}
+table.dec td,table.dec th{border-top:1px solid var(--pline);padding:.5rem .75rem .5rem 0;text-align:left;vertical-align:top}
+table.dec th{font-weight:600}
+.note{font-size:.85rem;color:var(--pink2)}
+
+/* ---------- phone, drawn in dp, shown at 72% ---------- */
+.frame{padding:10px;border-radius:48px;background:#09090b;box-shadow:0 1px 3px rgba(0,0,0,.3),0 14px 40px rgba(0,0,0,.2);flex:none}
+.fit{width:307px;height:685px;overflow:clip;border-radius:39px;position:relative}
+.screen{position:absolute;inset:0 auto auto 0;width:427px;height:952px;transform:scale(.72);transform-origin:top left;overflow:clip;background:var(--bg);color:var(--ink);font:400 16px/1.45 Inter,"Roboto Flex",system-ui,sans-serif;transition:background .3s var(--std),color .3s var(--std)}
+.light{--bg:#F5F6FA;--surf:#FFFFFF;--surf2:#ECEEF5;--surf3:#E2E5EF;--ink:#12152A;--ink2:#4A5070;--line:#D8DCE8;--pri:#007F6E;--on-pri:#FFFFFF;--pri-c:#C9F2E9;--on-pri-c:#00332C;--amb:#7A4F00;--amb-c:#FFE7BF;--cor:#B4232A;--cor-c:#FFDAD7;--vio:#4F35C9;--vio-c:#E6E0FF;--scrim:rgba(10,12,24,.42)}
+.dark{--bg:#0C1020;--surf:#151A2D;--surf2:#1E2438;--surf3:#272E46;--ink:#EEF0F8;--ink2:#A9B0C8;--line:#2C3350;--pri:#52E0C4;--on-pri:#00382F;--pri-c:#0F4A40;--on-pri-c:#C9F2E9;--amb:#FFC46B;--amb-c:#4A3300;--cor:#FF9A93;--cor-c:#5C1418;--vio:#B9A8FF;--vio-c:#2E2461;--scrim:rgba(0,0,0,.6)}
+.sb{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font:500 14px/1 Inter,system-ui,sans-serif;z-index:5}
+.sb .lte{font-weight:600;font-size:12px}
+.view{position:absolute;inset:44px 0 0 0;opacity:0;transform:translateX(6%);pointer-events:none;transition:opacity .3s var(--std),transform .3s var(--std);display:flex;flex-direction:column}
+.view.on{opacity:1;transform:none;pointer-events:auto}
+.view.out{transform:translateX(-4%)}
+.top{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;flex:none}
+.ib{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--ink);cursor:pointer;border:0;background:none}
+.ib:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.brand{display:flex;align-items:center;gap:10px;font:600 19px/1 Inter,system-ui,sans-serif}
+.title{font:600 19px/1 Inter,system-ui,sans-serif}
+.body{padding:4px 16px 0;flex:1;overflow:hidden}
+.mono{font-family:"Courier Prime","IBM Plex Mono",ui-monospace,monospace;font-weight:400}
+.h-lg{font-size:25px;line-height:32px}
+.t-md{font:500 16px/22px Inter,system-ui,sans-serif}
+.b-md{font-size:14px;line-height:21px;color:var(--ink2)}
+.b-sm{font-size:12.5px;line-height:18px;color:var(--ink2)}
+.card{background:var(--surf);border-radius:20px;padding:4px 20px;margin-top:14px}
+.row{display:flex;align-items:center;gap:14px;padding:13px 0;min-height:60px}
+.row+.row{border-top:1px solid var(--line)}
+.row .txt{flex:1;min-width:0}
+.tap{cursor:pointer}
+.badge{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;transition:background .4s var(--std),color .4s var(--std)}
+.tag{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font:500 12px/1 Inter,system-ui,sans-serif;white-space:nowrap;transition:background .4s,color .4s}
+.t-ok{background:var(--pri-c);color:var(--on-pri-c)}.t-amb{background:var(--amb-c);color:var(--amb)}.t-cor{background:var(--cor-c);color:var(--cor)}.t-vio{background:var(--vio-c);color:var(--vio)}.t-off{background:var(--surf2);color:var(--ink2)}
+.btn{height:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:8px;font:500 15px/1 Inter,system-ui,sans-serif;padding:0 22px;border:0;cursor:pointer;width:100%;position:relative;overflow:hidden;transition:transform .15s var(--std),opacity .2s}
+.btn:active{transform:scale(.98)}
+.btn-pri{background:var(--pri);color:var(--on-pri)}.btn-ton{background:var(--pri-c);color:var(--on-pri-c)}.btn-out{border:1px solid var(--line);color:var(--ink);background:none}.btn-txt{color:var(--pri);background:none;height:44px}
+.btn-cor{border:1px solid var(--cor);color:var(--cor);background:none}
+.foot{padding:12px 16px 28px;flex:none;display:flex;flex-direction:column;gap:6px}
+.chips{display:flex;gap:8px;justify-content:center;margin:2px 0 4px}
+.chip{height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:none;color:var(--ink);font:500 14px/1 Inter,system-ui,sans-serif;display:flex;align-items:center;gap:8px;cursor:pointer;transition:background .25s,color .25s,border-color .25s}
+.chip[aria-pressed=true]{background:var(--pri-c);color:var(--on-pri-c);border-color:transparent}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:var(--ink2)}
+.chip .dot.ok{background:var(--pri)}.chip .dot.cor{background:var(--cor)}
+.ring{position:relative;width:184px;height:184px;margin:6px auto 0}
+.ring > svg{width:184px;height:184px}
+.arc{transition:stroke-dashoffset .6s var(--dec),stroke .4s}
+.ring .c{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.pulse{animation:pulse .5s var(--dec) 1}
+@keyframes pulse{0%{transform:scale(1)}50%{transform:scale(1.12)}100%{transform:scale(1)}}
+.sweep{animation:sweep 1.4s linear infinite;transform-origin:92px 92px}
+@keyframes sweep{to{transform:rotate(360deg)}}
+.head{text-align:center;margin-top:8px}
+.link{display:inline-flex;align-items:center;gap:4px;color:var(--pri);font:500 14px/1 Inter,system-ui,sans-serif;cursor:pointer;background:none;border:0;padding:10px 6px;min-height:44px}
+.sw{width:52px;height:32px;border-radius:16px;position:relative;flex:none;background:var(--surf3);border:2px solid var(--ink2);cursor:pointer;transition:background .25s var(--std),border-color .25s}
+.sw::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:var(--ink2);top:6px;left:6px;transition:all .25s var(--std)}
+.sw[aria-checked=true]{background:var(--pri);border-color:var(--pri)}
+.sw[aria-checked=true]::after{width:24px;height:24px;top:2px;left:22px;background:var(--on-pri)}
+.sw:active::after{width:28px}
+.sw[aria-disabled=true]{opacity:.5;cursor:default}
+.grp{font:600 12.5px/1 Inter,system-ui,sans-serif;color:var(--ink2);letter-spacing:.02em;margin:18px 4px 0}
+details.adv{background:var(--surf);border-radius:20px;margin-top:10px;padding:0 20px}
+details.adv summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:58px;font:500 15px/1.2 Inter,system-ui,sans-serif}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary .chev{transition:transform .3s var(--std)}
+details.adv[open] summary .chev{transform:rotate(90deg)}
+details.adv .inner{max-height:300px;overflow:auto;border-top:1px solid var(--line)}
+.bar{position:absolute;left:12px;right:12px;bottom:20px;background:var(--surf3);border-radius:28px;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 20px;transform:translateY(140%);transition:transform .3s var(--sheet);box-shadow:0 6px 20px rgba(0,0,0,.18)}
+.bar.up{transform:none}
+.bar .btn{width:auto;height:44px}
+.step{display:flex;gap:14px;align-items:flex-start;padding:12px 0}
+.step+.step{border-top:1px solid var(--line)}
+.num{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font:400 15px/1 "Courier Prime",ui-monospace,monospace;flex:none;background:var(--surf2);color:var(--ink2);transition:background .3s,color .3s}
+.step.done .num{background:var(--pri-c);color:var(--on-pri-c)}
+.step.now .num{background:var(--amb-c);color:var(--amb)}
+.num{position:relative}
+.step .n,.step .tk{position:absolute;transition:opacity .25s var(--std),transform .3s var(--dec)}
+.step .tk{opacity:0;transform:scale(.4)}.step.done .tk{opacity:1;transform:none}
+.step.done .n{opacity:0;transform:scale(.4)}
+.step .t-md{color:var(--ink2);transition:color .3s}.step.done .t-md,.step.now .t-md{color:var(--ink)}
+.your{max-height:0;overflow:hidden;transition:max-height .4s var(--dec)}
+.step.now .your{max-height:200px}
+.scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .3s var(--std);z-index:10}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surf);border-radius:28px 28px 0 0;padding:12px 20px 28px;transform:translateY(105%);transition:transform .4s var(--sheet);z-index:11;max-height:86%;overflow:auto}
+.sheet.on{transform:none}
+.sheet.closing{transition-duration:.2s;transition-timing-function:var(--acc)}
+.handle{width:32px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 14px}
+.diff{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:11px 0;align-items:center}
+.diff+.diff{border-top:1px solid var(--line)}
+.arrow{font:500 13px/1 Inter,system-ui,sans-serif;color:var(--ink2);white-space:nowrap}.arrow b{color:var(--pri);font-weight:600}
+.k{font-family:ui-monospace,monospace;font-size:11.5px;color:var(--ink2);overflow-wrap:anywhere;display:none}
+.techon .k{display:block}
+.well{background:var(--surf2);border-radius:12px;padding:12px;font-family:ui-monospace,monospace;font-size:12.5px;word-break:break-all}
+.drawer{position:absolute;top:0;bottom:0;left:0;width:78%;background:var(--surf);border-radius:0 28px 28px 0;transform:translateX(-102%);transition:transform .4s var(--sheet);z-index:11;padding:60px 12px 20px;display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.dl{display:flex;align-items:center;gap:16px;height:56px;padding:0 16px;border-radius:28px;font:500 15px/1 Inter,system-ui,sans-serif;cursor:pointer;color:var(--ink)}
+.dl:hover{background:var(--surf2)}
+.sign{text-align:center;font-size:12.5px;color:var(--ink2);margin-top:auto;padding-top:16px}
+.sign a{color:var(--pri);font-weight:500;text-decoration:none}
+.seg{display:flex;background:var(--surf2);border-radius:20px;padding:3px;gap:2px}
+.seg button{flex:1;height:36px;border:0;border-radius:17px;background:none;color:var(--ink2);font:500 13px/1 Inter,system-ui,sans-serif;cursor:pointer;transition:background .25s,color .25s}
+.seg button[aria-pressed=true]{background:var(--surf);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.notif{background:var(--surf);border-radius:24px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;margin:0 12px 10px}
+.tile{width:184px;height:72px;border-radius:36px;background:var(--pri-c);color:var(--on-pri-c);display:flex;align-items:center;gap:10px;padding:0 18px;font:500 14px/1.2 Inter,system-ui,sans-serif;margin:18px 12px 0}
+svg{display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>myPixelIMS: mock-up v4 for sign-off</h1>
+<p class="lead">An interactive prototype of the Pixel 9 Pro app, drawn to scale (427 by 952 dp, shown at 72%). Tap through it: Apply, the live checks, the call check, rolling back, the SIM settings, Health and Settings. Every motion follows the spec in the UI critique and stops under "Remove animations". All values on the screens are samples.</p>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="mark" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#0E5E54"/><path d="M17 14.5c1.2-1 3-.8 3.9.4l2.2 3c.8 1.1.7 2.6-.3 3.5l-1.4 1.3c1.3 2.6 3.4 4.7 6 6l1.3-1.4c.9-1 2.4-1.1 3.5-.3l3 2.2c1.2.9 1.4 2.7.4 3.9l-1.3 1.5c-1.4 1.6-3.7 2-5.6 1.1-6.2-3-11.2-8-14.2-14.2-.9-1.9-.5-4.2 1.1-5.6z" fill="#fff"/><path d="M29 12.5a11 11 0 0 1 6.5 6.5M28.2 17.3a5.6 5.6 0 0 1 2.5 2.5" stroke="#52E0C4" stroke-width="2.6" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75" fill="none"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4L5.3 5.3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path class="tick" d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24"><path d="M8.2 3.6c.6-.5 1.5-.4 2 .2l1.4 1.9c.4.6.4 1.3-.1 1.8l-.9.8a10 10 0 0 0 4.9 4.9l.8-.9c.5-.5 1.3-.5 1.8-.1l1.9 1.4c.6.5.7 1.4.2 2l-.9 1c-.8.9-2.1 1.2-3.2.7a16 16 0 0 1-8.1-8.1c-.5-1.1-.2-2.4.7-3.2z" stroke="currentColor" stroke-width="1.6" fill="none"/></symbol>
+<symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h15M4 15h15M10 3.5L8 20.5M16 3.5l-2 17" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-5g" viewBox="0 0 24 24"><path d="M3 18l4-4M3 13l9-9M8 19l11-11M14 20l6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/><circle cx="12" cy="19.3" r="1.2" fill="currentColor"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-msg" viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9l-5 4z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4.5 11.5 9 16M5 11.5h9.5a5 5 0 0 1 0 10H12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-sos" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75" fill="none"/><path d="M12 7.5v5M12 15.6v.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5V20h-5.5v-5.5h-5V20H4z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-sim" viewBox="0 0 24 24"><path d="M7 3h7l4.5 4.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/><rect x="9" y="11" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+<symbol id="i-cup" viewBox="0 0 24 24"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8 3.5v2.5M11.5 3.5v2.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8.5-11H12.5z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+</defs></svg>
+
+<div class="wrap">
+<div class="frame"><div class="fit"><div class="screen light" id="scr" role="application" aria-label="myPixelIMS prototype">
+  <div class="sb"><span id="clock">09:41</span><span style="display:flex;gap:6px;align-items:center"><span class="lte" id="rat">LTE</span><svg width="16" height="16"><use href="#i-wifi"/></svg></span></div>
+
+  <!-- SETUP -->
+  <section class="view on" id="v-setup" data-cap="<b>Setup.</b> Live checks with one button each, and each step ticks itself when the app sees the change (U9). The scope card says what the app can and cannot change before it asks for anything.">
+    <div class="top"><span style="width:48px"></span><div class="brand"><svg width="30" height="30"><use href="#mark"/></svg>myPixelIMS</div><span style="width:48px"></span></div>
+    <div class="body">
+      <div class="mono h-lg" style="margin-top:10px">Four steps, once.</div>
+      <p class="b-md" style="margin:6px 0 0">myPixelIMS changes carrier settings through Shizuku. It never goes online.</p>
+      <div class="card">
+        <div class="step done"><div class="num"><span class="n">1</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Shizuku installed</div><div class="b-sm">From Google Play, signed by RikkaApps</div></div></div>
+        <div class="step done"><div class="num"><span class="n">2</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Shizuku running</div><div class="b-sm">"Start on boot" is on. myPixelIMS turns wireless debugging off again once Shizuku is up.</div></div></div>
+        <div class="step now" id="st3"><div class="num"><span class="n">3</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Allow myPixelIMS in Shizuku</div><div class="b-sm">Shizuku asks once. "Allow all the time" gives myPixelIMS shell access; only one small part of the app ever uses it.</div></div></div>
+        <div class="step" id="st4"><div class="num"><span class="n">4</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Allow the checks and alerts</div><div class="b-sm">Phone (to dial the free balance code), phone state (to wait for calls to end), notifications and full-screen alerts (to warn you if a change cannot be undone)</div></div></div>
+      </div>
+      <div class="card" style="background:var(--surf2);padding:14px 18px"><div class="b-sm"><b style="color:var(--ink)">Can change:</b> 23 carrier settings, through 11 controls, for calls, video, 5G and USSD. <b style="color:var(--ink)">Never writes:</b> emergency, SMS or APN settings. With 4G calling on, calls, SMS and 112 may travel over 4G.</div></div>
+    </div>
+    <div class="foot"><button class="btn btn-pri" id="allow-btn" onclick="allow()">Allow access</button></div>
+  </section>
+
+  <!-- HOME -->
+  <section class="view" id="v-home" data-cap="<b>Home, the hub.</b> No bottom bar (U1): tap a SIM for its settings, the status line for Health, the gear for Settings; the menu lists every place. Chips switch the SIM the ring describes (U4). The one action changes with the state.">
+    <div class="top"><button class="ib" aria-label="Menu" onclick="openDrawer()"><svg width="24" height="24"><use href="#i-menu"/></svg></button><div class="brand"><svg width="30" height="30"><use href="#mark"/></svg>myPixelIMS</div><button class="ib" aria-label="Settings" onclick="go('settings')"><svg width="24" height="24"><use href="#i-gear"/></svg></button></div>
+    <div class="body">
+      <div class="chips"><button class="chip" aria-pressed="true" data-sim="saf" onclick="pick('saf')"><span class="dot" id="d-saf"></span>Safaricom</button><button class="chip" aria-pressed="false" data-sim="air" onclick="pick('air')"><span class="dot" id="d-air"></span>Airtel</button></div>
+      <div class="ring" aria-hidden="true"><svg viewBox="0 0 184 184"><circle cx="92" cy="92" r="80" stroke="var(--surf3)" stroke-width="12" fill="none"/><circle class="arc" id="h-arc" cx="92" cy="92" r="80" stroke="var(--pri)" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="503" stroke-dashoffset="503" transform="rotate(-90 92 92)"/></svg><div class="c"><div><svg id="h-ic" width="44" height="44" style="margin:0 auto;color:var(--ink2)"><use href="#i-phone"/></svg><div class="t-md" id="h-word" style="margin-top:4px;color:var(--ink2)">Stock</div></div></div></div>
+      <div class="head"><div class="mono h-lg" id="h-head">Calls on 3G/2G</div><div class="b-sm" id="h-sub">No HD voice; data pauses during calls</div></div>
+      <div class="card" id="h-block" style="display:none;background:var(--cor-c);padding:14px 18px"><div class="t-md" style="color:var(--cor)" id="hb-t">Not undone yet</div><div class="b-sm" style="color:var(--ink)" id="hb-s">Shizuku stopped before the change could be cleared. Restart the phone to undo it now.</div><button class="btn btn-cor" style="height:40px;margin-top:10px;width:auto;padding:0 16px" id="hb-a">How to restart</button></div>
+      <div style="text-align:center"><button class="link" onclick="go('health')" id="h-health">Health: all good<svg width="16" height="16"><use href="#i-chev"/></svg></button></div>
+      <div class="card">
+        <div class="row tap" onclick="openSim('saf')"><div class="badge t-off" id="b-saf"><svg width="20" height="20"><use href="#i-sim"/></svg></div><div class="txt"><div class="t-md">Safaricom · SIM 1</div><div class="b-sm" id="s-saf">Kenya preset ready: VoLTE, video, 5G</div></div><span class="tag t-off" id="t-saf">Stock</span></div>
+        <div class="row tap" onclick="openSim('air')"><div class="badge t-off" id="b-air"><svg width="20" height="20"><use href="#i-sim"/></svg></div><div class="txt"><div class="t-md">Airtel · eSIM</div><div class="b-sm" id="s-air">Kenya preset ready: VoLTE, 5G</div></div><span class="tag t-off" id="t-air">Stock</span></div>
+      </div>
+    </div>
+    <div class="foot" id="h-foot"></div>
+  </section>
+
+  <!-- APPLYING -->
+  <section class="view" id="v-apply" data-cap="<b>Applying (U2, U3).</b> The wait is designed: the ring grows a quarter per step, each tick draws in, and a plain countdown says the change undoes itself by 0:90. Step 4 is the human check, so nobody skips it.">
+    <div class="top"><span style="width:48px"></span><div class="title" id="a-title">Safaricom · SIM 1</div><span style="width:48px"></span></div>
+    <div class="body">
+      <div class="ring" aria-hidden="true"><svg viewBox="0 0 184 184"><circle cx="92" cy="92" r="80" stroke="var(--surf3)" stroke-width="12" fill="none"/><circle class="arc" id="a-arc" cx="92" cy="92" r="80" stroke="var(--pri)" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="503" stroke-dashoffset="503" transform="rotate(-90 92 92)"/><g id="a-sweep" class="sweep"><circle cx="92" cy="12" r="5" fill="var(--pri)"/></g></svg><div class="c"><div class="mono" style="font-size:34px" id="a-count">0:00</div></div></div>
+      <div class="head"><div class="mono h-lg" id="a-head">Turning on HD calls</div><div class="b-sm" id="a-sub">Undone automatically if steps 1 to 3 do not pass by 0:90</div></div>
+      <div class="card">
+        <div class="step" id="p1"><div class="num"><span class="n">1</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Settings sent</div><div class="b-sm" id="p1s">8 changes, in memory only</div></div></div>
+        <div class="step" id="p2"><div class="num"><span class="n">2</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">4G calling registered</div><div class="b-sm">Voice and IMS seen by the network</div></div></div>
+        <div class="step" id="p3"><div class="num"><span class="n">3</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Balance code answered</div><div class="b-sm">*144# replied over 3G/2G; the M-PESA menu itself is checked in step 4. Reply not stored</div></div></div>
+        <div class="step" id="p4"><div class="num"><span class="n">4</span><svg class="tk" width="18" height="18"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Your turn</div><div class="b-sm">One call out, one call in, one SMS, and open *334#. About 2 minutes, no timer.</div>
+          <div class="your"><div style="display:flex;gap:10px;margin-top:12px"><button class="btn btn-cor" style="height:44px;font-size:13.5px;padding:0 12px;white-space:nowrap" onclick="fail()">Something failed</button><button class="btn btn-pri" style="height:44px;font-size:14px" onclick="checked()">All worked</button></div><button class="btn btn-txt" style="margin-top:4px" onclick="notNow()">Later</button></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- UNDONE -->
+  <section class="view" id="v-undone" data-cap="<b>Undone (U11).</b> Rollback gets a screen of its own, in coral: what was undone, why, and that calls still work. The ring empties back, so it reads as reversal, not a crash.">
+    <div class="top"><span style="width:48px"></span><div class="title">Safaricom · SIM 1</div><span style="width:48px"></span></div>
+    <div class="body">
+      <div class="ring" aria-hidden="true"><svg viewBox="0 0 184 184"><circle cx="92" cy="92" r="80" stroke="var(--cor-c)" stroke-width="12" fill="none"/></svg><div class="c"><div><svg width="44" height="44" style="margin:0 auto;color:var(--cor)"><use href="#i-undo"/></svg><div class="t-md" style="margin-top:4px;color:var(--cor)">Undone</div></div></div></div>
+      <div class="head"><div class="mono h-lg">Back to stock</div><div class="b-sm">Calls work on 3G/2G, as before</div></div>
+      <div class="card" style="padding:16px 20px"><div class="t-md">Why</div><div class="b-md" id="u-why" style="margin-top:4px">You said a call or SMS failed, so every change on this SIM was cleared.</div><div class="t-md" style="margin-top:14px">What next</div><div class="b-md" style="margin-top:4px">Nothing to do. You can try again later, or save a report to share in an issue. The app will not turn it back on by itself.</div></div>
+    </div>
+    <div class="foot"><button class="btn btn-ton" onclick="go('home')">Back to Home</button><button class="btn btn-txt" onclick="openSheet('report')">Save a report (masked)</button></div>
+  </section>
+
+  <!-- SIM -->
+  <section class="view" id="v-sim" data-cap="<b>SIM settings (U6, U7).</b> What works on this network is open; everything else, including the new parity features, waits under Advanced with a tag that says why. The review bar slides up only when something changed. USSD via 3G/2G is locked on for a Kenya preset.">
+    <div class="top"><button class="ib" aria-label="Back" onclick="go('home')"><svg width="24" height="24"><use href="#i-back"/></svg></button><div class="title" id="sim-title">Safaricom · SIM 1</div><span style="width:48px"></span></div>
+    <div class="body" style="overflow:auto;padding-bottom:90px">
+      <div class="grp">WORKS ON YOUR NETWORK</div>
+      <div class="card">
+        <div class="row"><div class="txt"><div class="t-md">4G calling (VoLTE)</div><span class="tag t-ok" style="margin-top:6px">Safaricom offers it</span></div><button class="sw" role="switch" aria-checked="true" aria-label="4G calling" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Video calls</div><span class="tag t-amb" style="margin-top:6px">Untested on Pixel</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Video calls" onclick="flip(this)"></button></div>
+        <div class="row" style="display:block"><div class="t-md">5G</div><span class="tag t-vio" style="margin:6px 0 10px">Where Safaricom has 5G</span><div class="seg" id="seg5g"><button aria-pressed="false" onclick="g5(this,0)">Carrier default</button><button aria-pressed="true" onclick="g5(this,1)">5G</button><button aria-pressed="false" onclick="g5(this,2)">5G + standalone</button></div></div>
+        <div class="row"><div class="txt"><div class="t-md">USSD via 3G/2G</div><span class="tag t-ok" style="margin-top:6px">Keeps M-PESA working</span></div><button class="sw" role="switch" aria-checked="true" aria-disabled="true" aria-label="USSD via 3G/2G, required"></button></div>
+      </div>
+      <details class="adv"><summary>Advanced: depends on your carrier<svg class="chev" width="20" height="20"><use href="#i-chev"/></svg></summary><div class="inner">
+                <div class="row"><div class="txt"><div class="t-md">5G calling (VoNR)</div><span class="tag t-amb" style="margin-top:6px">Needs 5G + standalone</span></div><button class="sw" role="switch" aria-checked="false" aria-disabled="true" id="sw-vonr" aria-label="VoNR" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Wi-Fi calling</div><span class="tag t-amb" style="margin-top:6px">Carrier must support it</span></div><button class="sw" role="switch" aria-checked="false" id="sw-wfc" aria-label="Wi-Fi calling" onclick="flip(this);dep()"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Wi-Fi calling abroad</div><span class="tag t-amb" style="margin-top:6px">Needs Wi-Fi calling</span></div><button class="sw" role="switch" aria-checked="false" aria-disabled="true" id="sw-wfcr" aria-label="Wi-Fi calling abroad" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Backup calling</div><span class="tag t-amb" style="margin-top:6px">Uses the other SIM's data</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Backup calling" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Call forwarding over 4G</div><span class="tag t-amb" style="margin-top:6px">Carrier must support UT</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Call forwarding over 4G" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">4G+ icon</div><span class="tag t-off" style="margin-top:6px">Icon only, no speed change</span></div><button class="sw" role="switch" aria-checked="false" aria-label="4G+ icon" onclick="flip(this)"></button></div>
+        <div class="row"><div class="txt"><div class="t-md">Show "4G" instead of "LTE"</div><span class="tag t-off" style="margin-top:6px">Icon only</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Show 4G" onclick="flip(this)"></button></div>
+      </div></details>
+      <button class="btn btn-txt" style="margin-top:10px" onclick="undoSim()"><svg width="18" height="18"><use href="#i-undo"/></svg>Undo all on this SIM</button>
+    </div>
+    <div class="bar" id="bar"><div class="txt t-md" id="bar-t" style="flex:1">1 change</div><button class="btn btn-pri" onclick="openSheet('review')">Review</button></div>
+  </section>
+
+  <!-- HEALTH -->
+  <section class="view" id="v-health" data-cap="<b>Health (U10).</b> To-dos first, passes folded away. Emergency and RCS are stated honestly: nothing written to 112 settings, RCS cannot be fixed on the phone. The report masks identifiers and is saved, never sent.">
+    <div class="top"><button class="ib" aria-label="Back" onclick="go('home')"><svg width="24" height="24"><use href="#i-back"/></svg></button><div class="title">Health</div><span style="width:48px"></span></div>
+    <div class="body" style="overflow:auto">
+      <div class="mono h-lg" style="margin:4px 4px 0" id="hl-head">1 to do</div><div class="b-sm" style="margin:4px 4px 0">Last check 09:45, through Shizuku</div>
+      <div class="card">
+        <div class="row" id="hl-todo"><div class="badge t-amb"><svg width="20" height="20"><use href="#i-phone"/></svg></div><div class="txt"><div class="t-md">Call and SMS check</div><div class="b-sm">Not done since the last Apply</div></div></div>
+        <div class="row"><div class="badge t-cor"><svg width="20" height="20"><use href="#i-msg"/></svg></div><div class="txt"><div class="t-md">RCS chats</div><div class="b-sm">Off in Kenya since 2025-11 at Google's end. No phone setting can fix it.</div></div><span class="tag t-cor">Can't fix</span></div>
+      </div>
+      <div class="grp">NOT TESTED, SHOWN AS THEY ARE</div>
+      <div class="card">
+        <div class="row"><div class="badge t-off"><svg width="20" height="20"><use href="#i-sos"/></svg></div><div class="txt"><div class="t-md">Emergency calling</div><div class="b-sm">0 emergency settings written. Live route: 4G first, then 3G/2G. Not test-called</div></div><span class="tag t-off">Not tested</span></div>
+        <div class="row"><div class="badge t-off"><svg width="20" height="20"><use href="#i-msg"/></svg></div><div class="txt"><div class="t-md">SMS route</div><div class="b-sm">Live: SMS over 4G allowed by the carrier config</div></div><span class="tag t-off">Not tested</span></div>
+      </div>
+      <details class="adv" style="margin-top:14px"><summary><span>5 checks passed</span><svg class="chev" width="20" height="20"><use href="#i-chev"/></svg></summary><div class="inner">
+        <div class="row"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">IMS registration</div><div class="b-sm">Voice, video · read through Shizuku at 09:45</div></div></div>
+        <div class="row"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-hash"/></svg></div><div class="txt"><div class="t-md">USSD</div><div class="b-sm">*144# answered today 09:45</div></div></div>
+        <div class="row"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-wifi"/></svg></div><div class="txt"><div class="t-md">Wireless debugging off</div><div class="b-sm">Turned off after Shizuku started</div></div></div>
+        <div class="row"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-check"/></svg></div><div class="txt"><div class="t-md">Re-apply after restart</div><div class="b-sm">Last restart: back on in 48 s, USSD re-checked</div></div></div>
+        <div class="row"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-shield"/></svg></div><div class="txt"><div class="t-md">No foreign carrier apps</div><div class="b-sm">0 Verizon or T-Mobile packages</div></div></div>
+      </div></details>
+      <button class="btn btn-txt" style="margin-top:10px" onclick="openSheet('report')">Save a report (masked)</button>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="v-settings" data-cap="<b>Settings (U12).</b> Theme is a real control: try it, the prototype follows. Language offers Kiswahili (Brian reviews the translation before release). The fingerprint is read from this install, for checking updates. Sign-off quiet at the foot; Support is a tonal pill.">
+    <div class="top"><button class="ib" aria-label="Back" onclick="go('home')"><svg width="24" height="24"><use href="#i-back"/></svg></button><div class="title">Settings</div><span style="width:48px"></span></div>
+    <div class="body" style="overflow:auto;display:flex;flex-direction:column">
+      <div class="card">
+        <div class="row"><div class="txt"><div class="t-md">Re-apply after restart</div><div class="b-sm">When Shizuku starts; USSD re-checked</div></div><button class="sw" role="switch" aria-checked="true" aria-label="Re-apply after restart" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button></div>
+        <div class="row" style="display:block"><div class="t-md" style="margin-bottom:8px">Theme</div><div class="seg" id="seg-theme"><button aria-pressed="true" onclick="theme('auto')">Auto</button><button aria-pressed="false" onclick="theme('light')">Light</button><button aria-pressed="false" onclick="theme('dark')">Dark</button></div></div>
+        <div class="row" style="display:block"><div class="t-md" style="margin-bottom:8px">Language</div><div class="seg"><button aria-pressed="true" onclick="segp(this)">English</button><button aria-pressed="false" onclick="segp(this)">Kiswahili</button></div></div>
+      </div>
+      <div class="card" style="padding:14px 20px">
+        <div class="t-md">About</div>
+        <div class="b-sm" style="margin-top:4px">Version 1.0.0 · GPL-3.0 · no internet permission · a restart always undoes every change</div>
+        <div class="b-sm" style="margin-top:8px">Signing key of this install, for checking updates:</div>
+        <div class="well" style="margin-top:6px">3F:A1:09:C2:…:7E:44:D8 (sample)</div>
+        <div class="b-sm" style="margin-top:8px">Built on Pixel IMS by Kyujin Cho. Thank you.</div>
+      </div>
+      <div style="display:flex;justify-content:center;margin-top:16px"><button class="btn btn-ton" style="height:44px;width:auto" onclick="openSheet('support')"><svg width="18" height="18"><use href="#i-cup"/></svg>Support</button></div>
+      <div class="sign" style="padding-bottom:20px">Made with ❤️ by <a href="https://x.com/b_gachichio" target="_blank" rel="noopener noreferrer">Brian Gachichio</a></div>
+    </div>
+  </section>
+
+  <!-- LOCK SCREEN -->
+  <section class="view" id="v-lock" style="background:#05070F;color:#EEF0F8" data-cap="<b>Outside the app (U14).</b> Three real cases: back after a restart, a rollback with its reason, and waiting for Wi-Fi with one action. The tile shows status and opens the app; it has no action of its own.">
+    <div style="padding:22px 12px 0" class="dark">
+      <div class="mono" style="font-size:56px;line-height:64px;padding-left:16px;color:#EEF0F8">07:42</div>
+      <div style="font-size:14px;color:#A9B0C8;padding-left:18px;margin-bottom:22px">Friday 11 December</div>
+      <div class="notif"><svg width="28" height="28" style="flex:none"><use href="#mark"/></svg><div><div class="t-md" style="font-size:14px;color:var(--ink)">VoLTE back on</div><div class="b-sm">Re-applied after restart in 48 s, *144# checked, wireless debugging off. No taps.</div></div></div>
+      <div class="notif"><svg width="28" height="28" style="flex:none"><use href="#mark"/></svg><div><div class="t-md" style="font-size:14px;color:var(--cor)">Undone on Airtel</div><div class="b-sm">The daily balance check failed twice, 15 min apart, so 4G calling was rolled back. Calls use 3G/2G.</div></div></div>
+      <div class="notif"><svg width="28" height="28" style="flex:none"><use href="#mark"/></svg><div style="flex:1"><div class="t-md" style="font-size:14px;color:var(--ink)">Waiting for Wi-Fi</div><div class="b-sm">Restarted away from Wi-Fi. Calls use 3G/2G until Shizuku can start.</div><div style="display:flex;gap:18px;color:var(--pri);font:500 13px/1 Inter,system-ui,sans-serif;margin-top:10px"><span>Open Shizuku</span><span>Turn HD calls back on</span></div></div></div>
+      <div class="tile"><svg width="22" height="22"><use href="#i-phone"/></svg><div>HD calls<br><span style="font-weight:400;opacity:.8">On · 2 SIMs</span></div></div>
+    </div>
+  </section>
+
+  <!-- overlays -->
+  <div class="scrim" id="scrim" onclick="closeAll()"></div>
+  <nav class="drawer" id="drawer" aria-label="Menu">
+    <div class="dl" onclick="go('home')"><svg width="22" height="22"><use href="#i-home"/></svg>Home</div>
+    <div class="dl" onclick="openSim('saf')"><svg width="22" height="22"><use href="#i-sim"/></svg>Safaricom · SIM 1</div>
+    <div class="dl" onclick="openSim('air')"><svg width="22" height="22"><use href="#i-sim"/></svg>Airtel · eSIM</div>
+    <div class="dl" onclick="go('health')"><svg width="22" height="22"><use href="#i-pulse"/></svg>Health</div>
+    <div class="dl" onclick="go('settings')"><svg width="22" height="22"><use href="#i-gear"/></svg>Settings</div>
+    <div class="dl" onclick="openSheet('support')"><svg width="22" height="22"><use href="#i-cup"/></svg>Support</div>
+    <a class="dl" style="text-decoration:none" href="https://github.com/bgachichio/myPixelIMS" target="_blank" rel="noopener noreferrer"><svg width="22" height="22"><use href="#i-code"/></svg>Source on GitHub</a>
+    <div class="sign">Made with ❤️ by <a href="https://x.com/b_gachichio" target="_blank" rel="noopener noreferrer">Brian Gachichio</a></div>
+  </nav>
+  <div class="sheet" id="sh-review" role="dialog" aria-label="Review changes">
+    <div class="handle"></div>
+    <div class="mono h-lg" id="r-head">7 changes for Safaricom</div>
+    <div class="b-sm" style="margin-top:4px" id="r-sub">SIM 1 · 639-02 · in memory only; a restart clears them, and myPixelIMS puts them back if Re-apply is on</div>
+    <div id="r-list" style="margin-top:8px" data-static="1">
+      <div class="diff"><div><div class="t-md" style="font-size:15px">4G calling (VoLTE)</div><div class="k">carrier_volte_available_bool</div></div><div class="arrow">off → <b>on</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">Show the 4G calling switch, on by default</div><div class="k">editable_enhanced_4g_lte_bool, enhanced_4g_lte_on_by_default_bool</div></div><div class="arrow">off → <b>on</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">No carrier provisioning needed</div><div class="k">carrier_volte_provisioning_required_bool</div></div><div class="arrow">on → <b>off</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">Video calls</div><div class="k">carrier_vt_available_bool</div></div><div class="arrow">off → <b>on</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">5G (NSA)</div><div class="k">carrier_nr_availabilities_int_array</div></div><div class="arrow">none → <b>NSA</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">USSD route (M-PESA)</div><div class="k">carrier_ussd_method_int = 2</div></div><div class="arrow">default → <b>3G/2G only</b></div></div>
+      <div class="diff"><div><div class="t-md" style="font-size:15px">Show calling status in Settings</div><div class="k">show_ims_registration_status_bool</div></div><div class="arrow">off → <b>on</b></div></div>
+    </div>
+    <button class="link" onclick="document.getElementById('sh-review').classList.toggle('techon');this.firstChild.textContent=document.getElementById('sh-review').classList.contains('techon')?'Hide technical details ':'Show technical details '">Show technical details <svg width="16" height="16"><use href="#i-chev"/></svg></button>
+    <div class="card" style="background:var(--surf2);margin-top:4px;padding:14px 16px;display:flex;gap:12px"><svg width="22" height="22" style="flex:none;color:var(--pri)"><use href="#i-shield"/></svg><div class="b-sm"><b style="color:var(--ink)">Not written:</b> emergency, SMS, APNs. <b style="color:var(--ink)">Safety net:</b> if any automatic check fails or cannot be read, this is undone within 90 s. myPixelIMS will dial <span id="r-code">*144#</span> (free) to check USSD still works; the reply is never stored.</div></div>
+    <div style="display:flex;gap:12px;margin-top:16px"><button class="btn btn-out" style="flex:1" onclick="closeAll()">Cancel</button><button class="btn btn-pri" style="flex:1.4" onclick="apply()" id="r-go">Apply 8 changes</button></div>
+  </div>
+  <div class="sheet" id="sh-report" role="dialog" aria-label="Report preview">
+    <div class="handle"></div>
+    <div class="mono h-lg">Report preview</div>
+    <div class="b-sm" style="margin-top:4px">Saved to Downloads only. Nothing is sent.</div>
+    <div class="well" style="margin-top:12px;white-space:pre-wrap;word-break:normal">myPixelIMS 1.0.0 · Pixel 9 Pro · Android 17
+SIM 1 · carrier 639-02 · subId ••
+2026-12-11 09:44 Apply kenya-safaricom
+  broker 2.8 s · IMS not registered at 60 s
+  rolled back 09:45 · reason: could not verify
+IMSI, ICCID, IMEI, numbers: masked
+USSD reply: never kept</div>
+    <div style="display:flex;gap:12px;margin-top:16px"><button class="btn btn-out" style="flex:1" onclick="closeAll()">Cancel</button><button class="btn btn-pri" style="flex:1" onclick="closeAll()">Save</button></div>
+  </div>
+  <div class="sheet" id="sh-support" role="dialog" aria-label="Support">
+    <div class="handle"></div>
+    <div class="mono h-lg">Support</div>
+    <a class="card" href="https://paystack.shop/pay/gachichio" target="_blank" rel="noopener noreferrer" style="background:var(--surf2);display:flex;gap:14px;align-items:center;padding:14px 16px;text-decoration:none;color:inherit"><div class="badge t-ok"><svg width="20" height="20"><use href="#i-cup"/></svg></div><div class="txt"><div class="t-md">Paystack</div><div class="b-sm">Card or M-PESA</div></div><svg width="20" height="20" style="color:var(--ink2)"><use href="#i-link"/></svg></a>
+    <div class="card" style="background:var(--surf2);padding:14px 16px"><div style="display:flex;gap:14px;align-items:center"><div class="badge t-amb"><svg width="20" height="20"><use href="#i-bolt"/></svg></div><div class="t-md">Lightning</div></div><div class="well" style="margin-top:10px;background:var(--surf3)">gachichio@walletofsatoshi.com</div><div style="display:flex;gap:10px;margin-top:10px"><button class="btn btn-out" style="height:44px">Copy</button><button class="btn btn-out" style="height:44px;white-space:nowrap">Open wallet</button></div></div>
+    <div class="card" style="background:var(--surf2);padding:14px 16px"><div style="display:flex;gap:14px;align-items:center"><div class="badge t-amb"><svg width="20" height="20"><use href="#i-bolt"/></svg></div><div class="t-md">Bitcoin</div></div><div class="well" style="margin-top:10px;background:var(--surf3)">bc1ptrd8ykgu046nkwjml4kvtke0vz6ga0cmhccmgkpspwuswrasjspqq6yfu6</div><button class="btn btn-out" style="height:44px;margin-top:10px">Copy</button></div>
+  </div>
+</div></div></div>
+
+<div class="panel">
+  <h3>Look</h3>
+  <div class="ctl" id="ctl-theme"><button aria-pressed="true" onclick="theme('auto')">Auto</button><button aria-pressed="false" onclick="theme('light')">Light</button><button aria-pressed="false" onclick="theme('dark')">Dark</button><button onclick="reset()">Start again</button></div>
+  <h3>Jump to a screen</h3>
+  <div class="jump" id="jump"></div>
+  <div class="cap" id="cap" aria-live="polite"></div>
+</div>
+</div>
+
+<h2>What changed since v3, and what to check before signing</h2>
+<table class="dec">
+<tr><th>Area</th><th>v4</th></tr>
+<tr><td>Navigation</td><td>Home is the hub; no bottom bar; menu lists every place (U1)</td></tr>
+<tr><td>The wait after Apply</td><td>Applying screen: 4 live steps, a filling ring, a 0:90 countdown; your call and SMS check is step 4 (U2, U3)</td></tr>
+<tr><td>Dual SIM</td><td>Chips switch the SIM the ring describes (U4)</td></tr>
+<tr><td>Rollback</td><td>Its own coral screen with the reason (U11)</td></tr>
+<tr><td>Features</td><td>23 settings behind 11 controls (was 16); 5G is one control (off, 5G, 5G + standalone): adds Wi-Fi calling abroad, Wi-Fi-only calling, backup calling, the Wi-Fi calling icon, LTE+ and data icons; all new ones off by default under Advanced. Full parity table in build sheet §6</td></tr>
+<tr><td>Language</td><td>English and Kiswahili</td></tr>
+<tr><td>Motion</td><td>Sheets 400 ms, screens 300 ms, ring 600 ms per step, one pulse on success, nothing loops but the waiting arc; all off under "Remove animations"</td></tr>
+<tr><td>Honesty</td><td>Setup says Shizuku gives the app shell; Health shows emergency and SMS routes as "Not tested", never as passed; "Keep VoLTE through restarts" removed, so a restart always undoes every change</td></tr>
+<tr><td>First install</td><td>From the Lenovo with <code>adb install</code>, fingerprint checked first; updates by Obtainium</td></tr>
+<tr><td>Sign-off</td><td>"Made with ❤️ by Brian Gachichio" at the foot of Settings and the menu</td></tr>
+</table>
+<p class="note">The nine static screens of v3 are kept in <code>mockup/archive/v3.html</code>. The icon is unchanged.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const C=503;
+const sims={saf:{name:'Safaricom',slot:'SIM 1',state:'stock',ready:'Kenya preset ready: VoLTE, video, 5G',code:'639-02',n:8},
+            air:{name:'Airtel',slot:'eSIM',state:'stock',ready:'Kenya preset ready: VoLTE, 5G',code:'639-03',n:7}};
+let cur='saf',view='setup',timers=[],pending=0,themeMode='auto';
+const screens=[['setup','1 Setup'],['home','2 Home'],['review','3 Review sheet'],['apply','4 Applying'],['done','5 Home, checked'],['undone','6 Undone'],['sim','7 SIM settings'],['health','8 Health'],['settings','9 Settings'],['support','10 Support'],['drawer','11 Menu'],['lock','12 Lock screen'],['owed','13 Not undone yet']];
+function clear(){timers.forEach(clearTimeout);timers=[]}
+function later(ms,f){timers.push(setTimeout(f,ms))}
+function go(v){closeAll(true);const a=$('v-'+view),b=$('v-'+v);if(a&&a!==b){a.classList.remove('on');a.classList.add('out');later(320,()=>a.classList.remove('out'))}
+  b.classList.add('on');view=v;$('rat').textContent=(sims.saf.state==='checked'||sims.saf.state==='active')?'5G':'LTE';
+  if(v==='home')renderHome();if(v==='health')renderHealth();caption(b.dataset.cap);mark(v)}
+function caption(t){$('cap').innerHTML=t||''}
+function mark(k){document.querySelectorAll('#jump button').forEach(x=>x.setAttribute('aria-current',x.dataset.k===k))}
+function allow(){const a=$('st3'),b=$('st4');if(a.classList.contains('now')){a.classList.remove('now');a.classList.add('done');b.classList.add('now');$('allow-btn').textContent='Allow checks and alerts';return}b.classList.remove('now');b.classList.add('done');later(700,()=>go('home'))}
+function pick(k){cur=k;document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c.dataset.sim===k));renderHome()}
+function renderHome(){const s=sims[cur],arc=$('h-arc'),ic=$('h-ic'),w=$('h-word');
+  const map={stock:[C,'var(--ink2)','Stock','Calls on 3G/2G','No HD voice; data pauses during calls'],
+    active:[C*.25,'var(--amb)','On','HD calls on','Registered; your call check is still to do'],
+    checked:[0,'var(--pri)','On','HD calls on',s.name+' · calls and SMS checked'],
+    undone:[C,'var(--cor)','Undone','Calls on 3G/2G','Undone: a check failed. Calls still work'],
+    owed:[C*.25,'var(--cor)','Owed','HD calls still on','The change could not be cleared yet']};
+  const m=map[s.state];arc.style.strokeDashoffset=m[0];arc.style.stroke=s.state==='active'?'var(--amb)':s.state==='owed'?'var(--cor)':'var(--pri)';ic.style.color=m[1];w.style.color=m[1];w.textContent=m[2];$('h-head').textContent=m[3];$('h-sub').textContent=m[4];
+  for(const k of ['saf','air']){const t=$('t-'+k),b=$('b-'+k),d=$('d-'+k),st=sims[k].state;
+    t.className='tag '+({stock:'t-off',active:'t-amb',checked:'t-ok',undone:'t-cor',owed:'t-cor'})[st];t.textContent=({stock:'Stock',active:'Check calls',checked:'HD calls',undone:'Undone',owed:'Not undone'})[st];
+    b.className='badge '+({stock:'t-off',active:'t-amb',checked:'t-ok',undone:'t-cor',owed:'t-cor'})[st];d.className='dot '+(st==='checked'?'ok':st==='undone'?'cor':'');
+    $('s-'+k).textContent=st==='checked'?(k==='air'?'On-net only, per Airtel':'VoLTE, video, 5G · *144# checked'):st==='undone'?'Rolled back: a check failed':st==='owed'?'Clear failed: restart the phone':sims[k].ready}
+  const todo=Object.values(sims).some(x=>x.state==='active');$('h-health').firstChild.textContent=todo?'Health: 1 to do ':'Health: all good ';
+  $('h-block').style.display=s.state==='owed'?'':'none';const f=$('h-foot');f.innerHTML=s.state==='stock'||s.state==='undone'?`<button class="btn btn-pri" onclick="openSheet('review')"><svg width="20" height="20"><use href="#i-bolt"/></svg>Turn on HD calls for ${s.name}</button>`:s.state==='active'?`<button class="btn btn-ton" onclick="resume()">Do the call check</button>`:'';
+  if(s.state==='checked'){ic.classList.remove('pulse');void ic.offsetWidth;ic.classList.add('pulse')}}
+function renderHealth(){const todo=Object.values(sims).some(x=>x.state==='active');$('hl-todo').style.display=todo?'':'none';$('hl-head').textContent=todo?'1 to do':'All good'}
+const P={saf:[['4G calling (VoLTE)','carrier_volte_available_bool','off','on'],['Show the 4G calling switch, on by default','editable_enhanced_4g_lte_bool, enhanced_4g_lte_on_by_default_bool','off','on'],['No carrier provisioning needed','carrier_volte_provisioning_required_bool','on','off'],['Video calls','carrier_vt_available_bool','off','on'],['5G (NSA)','carrier_nr_availabilities_int_array','none','NSA'],['USSD route (M-PESA)','carrier_ussd_method_int = 2','default','3G/2G only'],['Show calling status in Settings','show_ims_registration_status_bool','off','on']],
+  air:[['4G calling (VoLTE)','carrier_volte_available_bool','off','on'],['Show the 4G calling switch, on by default','editable_enhanced_4g_lte_bool, enhanced_4g_lte_on_by_default_bool','off','on'],['No carrier provisioning needed','carrier_volte_provisioning_required_bool','on','off'],['5G (NSA)','carrier_nr_availabilities_int_array','none','NSA'],['USSD route (M-PESA)','carrier_ussd_method_int = 2','default','3G/2G only'],['Show calling status in Settings','show_ims_registration_status_bool','off','on']]};
+const codes={saf:['639-02','*144#'],air:['639-03','*131#']};
+function keys(rows){return rows.reduce((n,r)=>n+r[1].split(',').length,0)}
+function openSheet(k){const sh=$('sh-'+k);if(k==='review'){const s=sims[cur],rows=P[cur],n=keys(rows);if(view==='sim'&&pending){$('r-head').textContent='Review '+pending+(pending===1?' control':' controls')+' for '+s.name}s.n=n;
+  $('r-list').innerHTML=rows.map(r=>`<div class="diff"><div><div class="t-md" style="font-size:15px">${r[0]}</div><div class="k">${r[1]}</div></div><div class="arrow">${r[2]} → <b>${r[3]}</b></div></div>`).join('');
+  $('r-head').textContent=n+' changes for '+s.name;$('r-sub').textContent=s.slot+' · '+codes[cur][0]+' · in memory only; a restart clears them, and myPixelIMS puts them back if Re-apply is on';
+  $('r-code').textContent=codes[cur][1];$('r-go').textContent='Apply '+n+' changes';if(view==='sim'&&pending){$('r-head').textContent='Review '+pending+(pending===1?' control':' controls')+' for '+s.name;$('r-go').textContent='Apply'}}
+  $('drawer').classList.remove('on');$('scrim').classList.add('on');sh.classList.remove('closing');sh.classList.add('on')}
+function openDrawer(){$('scrim').classList.add('on');$('drawer').classList.add('on')}
+function closeAll(quiet){document.querySelectorAll('.sheet.on').forEach(s=>{s.classList.add('closing');s.classList.remove('on')});$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
+function step(i,cls){const s=$('p'+i);s.classList.remove('now','done');if(cls)s.classList.add(cls)}
+function apply(){clear();closeAll();const s=sims[cur];$('a-title').textContent=s.name+' · '+s.slot;for(let i=1;i<5;i++)step(i);$('a-arc').style.strokeDashoffset=C;$('a-sweep').style.display='';$('a-head').textContent='Turning on HD calls';
+  later(250,()=>go('apply'));$('a-sub').textContent='Undone automatically if steps 1 to 3 do not pass by 0:90';$('p1s').textContent=s.n+' changes, in memory only';let t=0;const tick=()=>{if(view!=='apply'||$('p4').classList.contains('now')||$('p4').classList.contains('done'))return;$('a-count').textContent='0:'+String(t).padStart(2,'0');if(t<90&&!$('p4').classList.contains('now'))later(1000,tick);t++};later(300,tick);
+  step(1,'now');
+  later(1300,()=>{step(1,'done');step(2,'now');$('a-arc').style.strokeDashoffset=C*.75});
+  later(3000,()=>{step(2,'done');step(3,'now');$('a-arc').style.strokeDashoffset=C*.5});
+  later(4600,()=>{step(3,'done');step(4,'now');$('a-arc').style.strokeDashoffset=C*.25;$('a-sweep').style.display='none';$('a-head').textContent='Your turn';$('a-sub').textContent='Automatic checks passed. No timer now';$('a-count').textContent='✓';s.state='active'});}
+function resume(){const s=sims[cur];$('a-title').textContent=s.name+' · '+s.slot;for(let i=1;i<4;i++)step(i,'done');step(4,'now');$('a-arc').style.strokeDashoffset=C*.25;$('a-sweep').style.display='none';$('a-head').textContent='Your turn';$('a-sub').textContent='Automatic checks passed. No timer now';$('a-count').textContent='✓';go('apply')}
+function notNow(){clear();go('home')}
+function checked(){step(4,'done');$('a-arc').style.strokeDashoffset=0;sims[cur].state='checked';later(900,()=>go('home'))}
+function fail(){$('a-arc').style.transition='stroke-dashoffset .4s var(--acc)';$('a-arc').style.strokeDashoffset=C;later(450,()=>{$('a-arc').style.transition='';sims[cur].state='undone';go('undone')})}
+function openSim(k){cur=k;pick(k);$('sim-title').textContent=sims[k].name+' · '+sims[k].slot;pending=0;bar();go('sim')}
+function g5(b,v){segp(b);const vo=$('sw-vonr');vo.setAttribute('aria-disabled',v<2);if(v<2)vo.setAttribute('aria-checked','false');const sw=$('seg5g');sw.dataset.ch=v===1?'':'1';pending=document.querySelectorAll('#v-sim .sw[data-ch="1"]').length+(sw.dataset.ch?1:0);bar()}
+function dep(){const on=$('sw-wfc').getAttribute('aria-checked')==='true',r=$('sw-wfcr');r.setAttribute('aria-disabled',!on);if(!on)r.setAttribute('aria-checked','false')}
+function flip(el){if(el.getAttribute('aria-disabled')==='true')return;el.setAttribute('aria-checked',el.getAttribute('aria-checked')!=='true');el.dataset.ch=el.dataset.ch?'':'1';pending=document.querySelectorAll('#v-sim .sw[data-ch="1"]').length+($('seg5g').dataset.ch?1:0);bar()}
+function bar(){if(!pending)document.querySelectorAll('#v-sim .sw[data-ch]').forEach(x=>x.dataset.ch='');$('bar').classList.toggle('up',pending>0);$('bar-t').textContent=pending+(pending===1?' control changed':' controls changed')}
+function undoSim(){sims[cur].state='stock';go('home')}
+function segp(b){b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))}
+function theme(m){themeMode=m;const dark=m==='dark'||(m==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);const s=$('scr');s.classList.toggle('dark',dark);s.classList.toggle('light',!dark);
+  document.querySelectorAll('#ctl-theme button,#seg-theme button').forEach(b=>{const t=b.textContent.trim().toLowerCase();if(['auto','light','dark'].includes(t))b.setAttribute('aria-pressed',t===m)})}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>themeMode==='auto'&&theme('auto'));
+function reset(){clear();sims.saf.state=sims.air.state='stock';const s=$('st3');s.classList.remove('done');s.classList.add('now');$('st4').classList.remove('now','done');$('allow-btn').textContent='Allow access';cur='saf';pick('saf');go('setup')}
+function jump(k){clear();
+  if(k==='setup')return reset();
+  if(k==='home'){sims.saf.state='stock';return go('home')}
+  if(k==='review'){go('home');return later(320,()=>openSheet('review'))}
+  if(k==='apply'){sims.saf.state='stock';cur='saf';pick('saf');return apply()}
+  if(k==='done'){sims.saf.state='checked';sims.air.state='checked';cur='saf';return go('home')}
+  if(k==='undone'){sims.saf.state='undone';return go('undone')}
+  if(k==='sim')return openSim('saf');
+  if(k==='support'){go('settings');return later(320,()=>openSheet('support'))}
+  if(k==='drawer'){go('home');return later(320,openDrawer)}
+  if(k==='owed'){sims.saf.state='owed';cur='saf';pick('saf');return go('home')}
+  go(k)}
+$('jump').innerHTML=screens.map(([k,l])=>`<button data-k="${k}" onclick="jump('${k}')">${l}</button>`).join('');
+theme('auto');caption($('v-setup').dataset.cap);mark('setup');
+</script>
+</body>
+</html>

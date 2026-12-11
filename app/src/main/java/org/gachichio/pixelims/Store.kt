@@ -1,0 +1,139 @@
+package org.gachichio.pixelims
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import android.provider.Settings
+import java.io.File
+import org.gachichio.pixelims.core.ApplyEvent
+import org.gachichio.pixelims.core.ReapplyGuard
+import org.gachichio.pixelims.core.StoredApply
+
+/**
+ * Everything the app keeps, all inside its own sandbox (build sheet M5): one record per SIM to
+ * re-apply, the clear-owed markers, the last 50 outcomes, the re-apply guard and the settings.
+ * No identifier, number or USSD reply is ever written. Backup is off (manifest).
+ */
+object Store {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var dir: File
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("pims", Context.MODE_PRIVATE)
+        dir = File(context.filesDir, "stored").apply { mkdirs() }
+    }
+
+    // ---- Stored sets ------------------------------------------------------------------------
+
+    private fun file(subId: Int) = File(dir, "sim-$subId")
+
+    fun stored(subId: Int): StoredApply? = file(subId).takeIf { it.exists() }?.readText()?.let(StoredApply::decode)
+
+    fun allStored(): List<StoredApply> = dir.listFiles().orEmpty().mapNotNull { StoredApply.decode(it.readText()) }
+
+    fun saveStored(s: StoredApply) {
+        val tmp = File(dir, "sim-${s.subId}.tmp")
+        tmp.writeText(s.encode())
+        tmp.renameTo(file(s.subId))
+        prefs.edit().remove(KEY_CHECKED + s.subId).apply()
+    }
+
+    /** Always deleted before a clear, so a rollback can never trigger its own re-apply (S4-7). */
+    fun deleteStored(subId: Int) {
+        file(subId).delete()
+        prefs.edit().remove(KEY_CHECKED + subId).apply()
+    }
+
+    // ---- Brian's own call and SMS check (Active -> Checked) ----------------------------------
+
+    fun isChecked(subId: Int) = prefs.getBoolean(KEY_CHECKED + subId, false)
+
+    fun setChecked(subId: Int) = prefs.edit().putBoolean(KEY_CHECKED + subId, true).apply()
+
+    // ---- Clear owed (F5-5): a clear that could not run yet; never feeds a re-apply -------------
+
+    fun owed(): Set<Int> = prefs.getStringSet(KEY_OWED, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+
+    fun markOwed(subId: Int) = prefs.edit().putStringSet(KEY_OWED, (owed() + subId).map { it.toString() }.toSet()).commit()
+
+    fun clearOwed(subId: Int) = prefs.edit().putStringSet(KEY_OWED, (owed() - subId).map { it.toString() }.toSet()).commit()
+
+    /** A restart clears every in-memory override, so every owed clear is paid. */
+    fun clearAllOwed() = prefs.edit().remove(KEY_OWED).commit()
+
+    // ---- Own-write quiet window: ignore our own CARRIER_CONFIG_CHANGED for 30 s ---------------
+
+    fun markOwnWrite() = prefs.edit().putLong(KEY_OWN_WRITE, SystemClock.elapsedRealtime()).apply()
+
+    fun sinceOwnWriteMs(): Long = SystemClock.elapsedRealtime() - prefs.getLong(KEY_OWN_WRITE, -1_000_000L)
+
+    // ---- Re-apply guard: 3 per boot ----------------------------------------------------------
+
+    fun bootCount(context: Context): Int = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+
+    fun guard(subId: Int): ReapplyGuard.State? {
+        val raw = prefs.getString(KEY_GUARD + subId, null)?.split(",") ?: return null
+        if (raw.size != 3) return null
+        return ReapplyGuard.State(raw[0].toIntOrNull() ?: return null, raw[1].toIntOrNull() ?: return null, raw[2].toLongOrNull() ?: return null)
+    }
+
+    fun saveGuard(subId: Int, s: ReapplyGuard.State) = prefs.edit().putString(KEY_GUARD + subId, "${s.bootCount},${s.attempts},${s.lastAttemptAt}").apply()
+
+    // ---- Daily check failures ----------------------------------------------------------------
+
+    fun dailyFailures(subId: Int) = prefs.getInt(KEY_DAILY + subId, 0)
+
+    fun setDailyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_DAILY + subId, n).apply()
+
+    // ---- History: last 50 outcomes ------------------------------------------------------------
+
+    fun events(): List<ApplyEvent> = File(dir.parentFile, "events").takeIf { it.exists() }?.readLines()?.mapNotNull(ApplyEvent::decode).orEmpty()
+
+    @Synchronized
+    fun addEvent(e: ApplyEvent) {
+        val f = File(dir.parentFile, "events")
+        f.writeText((events() + e).takeLast(ApplyEvent.KEEP).joinToString("\n") { it.encode() })
+    }
+
+    /** The last rollback Brian has not dismissed yet, for the Undone screen. */
+    fun pendingUndone(): ApplyEvent? = events().lastOrNull()?.takeIf { it.outcome == OUTCOME_ROLLED_BACK && it.atMs > prefs.getLong(KEY_UNDONE_SEEN, 0) }
+
+    fun dismissUndone() = prefs.edit().putLong(KEY_UNDONE_SEEN, System.currentTimeMillis()).apply()
+
+    // ---- Settings ----------------------------------------------------------------------------
+
+    var reapply: Boolean
+        get() = prefs.getBoolean(KEY_REAPPLY, true)
+        set(v) = prefs.edit().putBoolean(KEY_REAPPLY, v).apply()
+
+    /** 0 system, 1 light, 2 dark. */
+    var theme: Int
+        get() = prefs.getInt(KEY_THEME, 0)
+        set(v) = prefs.edit().putInt(KEY_THEME, v).apply()
+
+    /** 0.9375, 1, 1.125, 1.25 (designer §12.2). */
+    var fontScale: Float
+        get() = prefs.getFloat(KEY_FONT, 1f)
+        set(v) = prefs.edit().putFloat(KEY_FONT, v).apply()
+
+    var setupDone: Boolean
+        get() = prefs.getBoolean(KEY_SETUP, false)
+        set(v) = prefs.edit().putBoolean(KEY_SETUP, v).apply()
+
+    const val OUTCOME_ACTIVE = "active"
+    const val OUTCOME_ROLLED_BACK = "rolled back"
+    const val OUTCOME_REAPPLIED = "re-applied"
+    const val OUTCOME_UNDONE = "undone"
+    const val OUTCOME_DAILY_OK = "daily check passed"
+
+    private const val KEY_CHECKED = "checked."
+    private const val KEY_OWED = "owed"
+    private const val KEY_OWN_WRITE = "own_write"
+    private const val KEY_GUARD = "guard."
+    private const val KEY_DAILY = "daily."
+    private const val KEY_UNDONE_SEEN = "undone_seen"
+    private const val KEY_REAPPLY = "reapply"
+    private const val KEY_THEME = "theme"
+    private const val KEY_FONT = "font"
+    private const val KEY_SETUP = "setup"
+}
