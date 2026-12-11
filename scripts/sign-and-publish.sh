@@ -29,8 +29,14 @@ git merge-base --is-ancestor "$commit" origin/main || die "$tag is not on origin
 
 prev=$(git describe --tags --abbrev=0 --match 'v*' "$tag^" 2> /dev/null || true)
 range=${prev:+$prev..}$tag
+# A commit passes if it is signed by an allowed signer, or if it is a pull request merge that
+# GitHub itself signed (main only accepts signed commits, and GitHub signs squash merges with
+# its web-flow key, which is not in allowed_signers). docs/as-built.md D12.
 for c in $(git rev-list "$range"); do
-  git -c gpg.ssh.allowedSignersFile="$ALLOWED" verify-commit "$c" 2> /dev/null || die "commit $c is not signed by an allowed signer"
+  git -c gpg.ssh.allowedSignersFile="$ALLOWED" verify-commit "$c" 2> /dev/null && continue
+  v=$(gh api "repos/$REPO/commits/$c" -q '[.commit.verification.verified, .commit.verification.reason, .commit.committer.name] | @tsv' 2> /dev/null || true)
+  [ "$v" = "$(printf 'true\tvalid\tGitHub')" ] || die "commit $c is neither signed by an allowed signer nor a GitHub-signed merge"
+  [ -n "$(gh api "repos/$REPO/commits/$c/pulls" -q '.[] | select(.merged_at != null) | .number' 2> /dev/null)" ] || die "commit $c is GitHub-signed but not a merged pull request"
 done
 echo "ok   tag and $(git rev-list --count "$range") commits signed"
 
