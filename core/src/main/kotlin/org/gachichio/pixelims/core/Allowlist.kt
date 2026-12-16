@@ -1,8 +1,8 @@
 package org.gachichio.pixelims.core
 
 /**
- * The only carrier config keys myPixelIMS can ever write (build sheet M5): 23 keys, each typed
- * and range-checked. The broker checks every write against this list on every path, so a
+ * The only carrier config keys myPixelIMS can ever write (build sheet M5, cut to 13 on
+ * 2026-12-16, as-built D14), each typed and range-checked. The broker checks every write against this list on every path, so a
  * forged argument, a tampered stored file or a future preset typo writes nothing.
  */
 object Allowlist {
@@ -34,25 +34,13 @@ object Allowlist {
             bool("carrier_wfc_ims_available_bool"),
             bool("editable_wfc_mode_bool"),
             bool("carrier_default_wfc_ims_enabled_bool"),
-            // 1 = NSA, 2 = SA; nothing else, no duplicates, never empty.
-            Key("carrier_nr_availabilities_int_array", Kind.INT_ARRAY) { v ->
-                v is IntArray && v.isNotEmpty() && v.all { it == 1 || it == 2 } && v.distinct().size == v.size
-            },
-            bool("vonr_enabled_bool"),
-            bool("vonr_setting_visibility_bool"),
-            bool("carrier_supports_ss_over_ut_bool"),
+            // Exactly [1], NSA: the only 5G Kenyan networks run today (SA cut, as-built D14).
+            Key("carrier_nr_availabilities_int_array", Kind.INT_ARRAY) { v -> v is IntArray && v.contentEquals(intArrayOf(1)) },
             // 2 = CS only. 0 is the default under which Pixel IMS #517 failed, so it proves nothing (C4-5).
             Key("carrier_ussd_method_int", Kind.INT) { it == 2 },
             bool("show_ims_registration_status_bool"),
-            Key("lte_plus_threshold_bandwidth_khz_int", Kind.INT) { it is Int && it in 0..100_000 },
-            bool("show_4g_for_lte_data_icon_bool"),
-            bool("carrier_default_wfc_ims_roaming_enabled_bool"),
-            bool("editable_wfc_roaming_mode_bool"),
             bool("carrier_wfc_supports_wifi_only_bool"),
-            bool("show_wifi_calling_icon_in_status_bar_bool"),
-            bool("carrier_cross_sim_ims_available_bool"),
-            bool("hide_lte_plus_data_icon_bool"),
-            bool("always_show_data_rat_icon_bool")
+            bool("show_wifi_calling_icon_in_status_bar_bool")
         ).associateBy { it.name }
 
     fun isBlockedName(key: String): Boolean = key == NEVER || BLOCKED_PARTS.any { key.contains(it) }

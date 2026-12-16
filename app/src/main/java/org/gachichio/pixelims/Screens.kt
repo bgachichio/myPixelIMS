@@ -12,14 +12,11 @@ import android.telephony.CarrierConfigManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -856,12 +853,10 @@ private fun UndoneScreen(subId: Int, reason: String) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// SIM settings (screen 7): 11 controls, dependent switches, the 5G segmented control
+// SIM settings (screen 7): 5 controls on one card; video waits for 4G calling
 // ---------------------------------------------------------------------------------------------
 
-private val MAIN = listOf(Toggle.VOLTE, Toggle.VIDEO, Toggle.USSD_CS)
-private val ADVANCED =
-    listOf(Toggle.VONR, Toggle.WIFI_CALLING, Toggle.WIFI_CALLING_ABROAD, Toggle.BACKUP_CALLING, Toggle.CALL_FORWARDING_4G, Toggle.LTE_PLUS_ICON, Toggle.SHOW_4G)
+private val CALLING = listOf(Toggle.VOLTE, Toggle.VIDEO, Toggle.WIFI_CALLING)
 
 /** Turning a parent off turns its dependants off with it. */
 private fun normalise(s: Selection): Selection {
@@ -882,7 +877,6 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val initial = stored?.let { BrokerContract.selection(it.request) } ?: Selection(emptySet())
     val preset = sim.preset
     var sel by remember(subId) { mutableStateOf(initial) }
-    var advanced by remember { mutableStateOf(sel.toggles.any { it in ADVANCED }) }
     val changed = sel != initial
     val lockedUssd = preset != null
 
@@ -915,8 +909,8 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
         }
         Section(stringResource(R.string.sim_main))
         Card {
-            MAIN.forEach { t ->
-                ToggleRow(t, sel, locked = t == Toggle.USSD_CS && lockedUssd && Toggle.VOLTE in sel.toggles) { on ->
+            CALLING.forEach { t ->
+                ToggleRow(t, sel, locked = false) { on ->
                     sel = normalise(
                         sel.copy(toggles = if (on) sel.toggles + t else sel.toggles - t).let { s ->
                             if (t == Toggle.VOLTE && on && lockedUssd) s.copy(toggles = s.toggles + Toggle.USSD_CS) else s
@@ -924,28 +918,11 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
                     )
                 }
             }
-            Title(stringResource(R.string.c_5g))
-            Body(stringResource(R.string.h_5g))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                FiveG.entries.forEachIndexed { i, f ->
-                    SegmentedButton(
-                        selected = sel.fiveG == f,
-                        onClick = { sel = normalise(sel.copy(fiveG = f)) },
-                        shape = SegmentedButtonDefaults.itemShape(i, FiveG.entries.size)
-                    ) { Text(stringResource(Text.fiveG(f)), maxLines = 1, fontSize = 13.sp) }
-                }
+            SwitchRow(stringResource(R.string.c_5g), stringResource(R.string.h_5g), on = sel.fiveG == FiveG.NSA, enabled = true) { on ->
+                sel = sel.copy(fiveG = if (on) FiveG.NSA else FiveG.CARRIER_DEFAULT)
             }
-        }
-        TextButton(onClick = { advanced = !advanced }) { Text(stringResource(if (advanced) R.string.sim_adv_hide else R.string.sim_adv_show)) }
-        AnimatedVisibility(
-            advanced,
-            enter = expandVertically(tween(Motion.SCREEN_MS, easing = Motion.standard)) + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Card {
-                ADVANCED.forEach { t ->
-                    ToggleRow(t, sel, locked = false) { on -> sel = normalise(sel.copy(toggles = if (on) sel.toggles + t else sel.toggles - t)) }
-                }
+            ToggleRow(Toggle.USSD_CS, sel, locked = lockedUssd && Toggle.VOLTE in sel.toggles) { on ->
+                sel = sel.copy(toggles = if (on) sel.toggles + Toggle.USSD_CS else sel.toggles - Toggle.USSD_CS)
             }
         }
         if (stored != null) {
@@ -957,18 +934,30 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
 @Composable
 private fun ToggleRow(t: Toggle, sel: Selection, locked: Boolean, onChange: (Boolean) -> Unit) {
     val enabled = !locked && Controls.parentOn(t, sel)
-    val on = t in sel.toggles
+    SwitchRow(
+        stringResource(Text.toggle(t)),
+        stringResource(if (locked) R.string.h_locked else Text.toggleHint(t)),
+        on = t in sel.toggles,
+        enabled = enabled,
+        dimmed = !enabled && !locked,
+        onChange = onChange
+    )
+}
+
+/** One switch with its title and hint; the whole row is the touch target. */
+@Composable
+private fun SwitchRow(title: String, hint: String, on: Boolean, enabled: Boolean, dimmed: Boolean = false, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!on) }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                stringResource(Text.toggle(t)),
+                title,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (enabled || locked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
             )
-            Body(stringResource(if (locked) R.string.h_locked else Text.toggleHint(t)))
+            Body(hint)
         }
         Switch(checked = on, onCheckedChange = null, enabled = enabled)
     }

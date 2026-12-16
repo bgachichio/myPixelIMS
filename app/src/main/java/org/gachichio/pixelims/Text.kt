@@ -1,6 +1,5 @@
 package org.gachichio.pixelims
 
-import org.gachichio.pixelims.core.FiveG
 import org.gachichio.pixelims.core.SafetyNet.Reason
 import org.gachichio.pixelims.core.Toggle
 
@@ -22,33 +21,15 @@ object Text {
     fun toggle(t: Toggle) = when (t) {
         Toggle.VOLTE -> R.string.c_volte
         Toggle.VIDEO -> R.string.c_video
-        Toggle.VONR -> R.string.c_vonr
         Toggle.WIFI_CALLING -> R.string.c_wfc
-        Toggle.WIFI_CALLING_ABROAD -> R.string.c_wfc_abroad
-        Toggle.BACKUP_CALLING -> R.string.c_backup
-        Toggle.CALL_FORWARDING_4G -> R.string.c_ut
-        Toggle.LTE_PLUS_ICON -> R.string.c_lte_plus
-        Toggle.SHOW_4G -> R.string.c_show_4g
         Toggle.USSD_CS -> R.string.c_ussd
     }
 
     fun toggleHint(t: Toggle) = when (t) {
         Toggle.VOLTE -> R.string.h_volte
         Toggle.VIDEO -> R.string.h_video
-        Toggle.VONR -> R.string.h_vonr
         Toggle.WIFI_CALLING -> R.string.h_wfc
-        Toggle.WIFI_CALLING_ABROAD -> R.string.h_wfc_abroad
-        Toggle.BACKUP_CALLING -> R.string.h_backup
-        Toggle.CALL_FORWARDING_4G -> R.string.h_ut
-        Toggle.LTE_PLUS_ICON -> R.string.h_lte_plus
-        Toggle.SHOW_4G -> R.string.h_show_4g
         Toggle.USSD_CS -> R.string.h_ussd
-    }
-
-    fun fiveG(f: FiveG) = when (f) {
-        FiveG.CARRIER_DEFAULT -> R.string.g5_default
-        FiveG.NSA -> R.string.g5_nsa
-        FiveG.NSA_SA -> R.string.g5_sa
     }
 
     fun blocked(b: Blocked) = when (b) {

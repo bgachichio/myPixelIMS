@@ -2,7 +2,7 @@ package org.gachichio.pixelims.core
 
 /**
  * What the broker may be asked to do (build sheet M7 row 1): a subId plus exactly one of a
- * preset id, an 11-control mask or CLEAR. Never a key list. Arguments travel as strings (the
+ * preset id, a control mask or CLEAR. Never a key list. Arguments travel as strings (the
  * same type `am instrument -e` produces), and anything else aborts with 0 writes (T16).
  */
 sealed interface BrokerRequest {

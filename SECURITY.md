@@ -16,7 +16,7 @@ Please report a vulnerability privately through **GitHub > Security > Report a v
 ## Design
 
 - No INTERNET permission; exactly 4 exported components; backups off.
-- The broker accepts a subscription id plus one of: a preset id, an 11-control mask, or clear. It never accepts a key list.
+- The broker accepts a subscription id plus one of: a preset id, a control mask (5 controls), or clear. It never accepts a key list.
 - Writes are in memory only (`overrideConfig(..., persistent = false)`); a restart clears them.
 - No write while a call is active or in emergency callback mode; a failed read of either means no write.
 - Releases are built unsigned in CI with a provenance attestation, then signed offline from an SSH-signed tag over signed commits (`scripts/sign-and-publish.sh`). No signing secret exists on GitHub.

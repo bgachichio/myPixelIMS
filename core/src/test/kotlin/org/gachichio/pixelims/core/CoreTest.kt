@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AllowlistTest {
-    @Test fun exactly23Keys() = assertEquals(23, Allowlist.KEYS.size)
+    @Test fun exactly13Keys() = assertEquals(13, Allowlist.KEYS.size)
 
     @Test fun noAllowedKeyHasABlockedName() = Allowlist.KEYS.keys.forEach { assertFalse(it, Allowlist.isBlockedName(it)) }
 
@@ -26,8 +26,8 @@ class AllowlistTest {
         assertNotNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf()))
         assertNotNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf(1, 3)))
         assertNotNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf(1, 1)))
-        assertNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf(1, 2)))
-        assertNotNull(Allowlist.reject("lte_plus_threshold_bandwidth_khz_int", 100_001))
+        assertNotNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf(1, 2)))
+        assertNull(Allowlist.reject("carrier_nr_availabilities_int_array", intArrayOf(1)))
         assertNotNull(Allowlist.reject("carrier_volte_available_bool", "true"))
         assertNotNull(Allowlist.reject("carrier_volte_available_bool", null))
     }
@@ -38,10 +38,10 @@ class ControlsTest {
         for (m in 0..Controls.MAX_MASK) Controls.decode(m)?.let { yield(it) }
     }
 
-    @Test fun elevenControlsWrite22KeysPlusStatus() {
-        assertEquals(10, Toggle.entries.size)
+    @Test fun fiveControlsWrite12KeysPlusStatus() {
+        assertEquals(4, Toggle.entries.size)
         val keys = Toggle.entries.flatMap { it.values.keys } + "carrier_nr_availabilities_int_array"
-        assertEquals(22, keys.toSet().size)
+        assertEquals(12, keys.toSet().size)
         assertEquals(Allowlist.KEYS.keys, (keys + Controls.STATUS_KEY).toSet())
     }
 
@@ -57,10 +57,14 @@ class ControlsTest {
     }
 
     @Test fun t36DependenciesEnforced() {
-        assertNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.VONR), FiveG.NSA))))
-        assertNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.WIFI_CALLING_ABROAD)))))
         assertNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.VIDEO)))))
-        assertNotNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.VONR), FiveG.NSA_SA))))
+        assertNotNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.VIDEO, Toggle.VOLTE)))))
+        assertNotNull(Controls.decode(Controls.encode(Selection(setOf(Toggle.WIFI_CALLING)))))
+    }
+
+    @Test fun cutControlsRefused() {
+        // Bits 2 and 4 to 8 and 5G code 2 (SA) belonged to controls cut on 2026-12-16 (D14).
+        (listOf(2, 4, 5, 6, 7, 8).map { 1 or (1 shl it) } + (2 shl 10)).forEach { assertNull(Controls.decode(it)) }
     }
 
     @Test fun carrierDefault5GWritesNothing() = assertFalse(Controls.keys(Selection(setOf(Toggle.VOLTE))).containsKey("carrier_nr_availabilities_int_array"))
