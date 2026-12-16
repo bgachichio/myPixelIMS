@@ -17,7 +17,7 @@ Runs on        : Pixel 9 Pro (Tensor G4), Android 17; also any Tensor Pixel on A
 Data engine    : app-private files (upstream `OverrideSet` format) + SharedPreferences (no database, no DataStore)
 New deps       : 8 direct coordinates, listed in full: androidx.core, androidx.activity-compose, androidx.lifecycle-viewmodel-compose, compose ui and material3 (one BOM), Shizuku api and provider 13.1.5, HiddenApiBypass 6.1; 0 network libraries; `rikka.shizuku` and HiddenApiBypass referenced only from the `:privileged` module
 Permissions    : POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED, FOREGROUND_SERVICE + FOREGROUND_SERVICE_SPECIAL_USE (with the `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` manifest property), WAKE_LOCK, USE_FULL_SCREEN_INTENT (checked with `canUseFullScreenIntent()`, ongoing high-priority notification as fallback), READ_PHONE_STATE (runtime), CALL_PHONE (runtime, required for a Kenya preset: USSD check); never INTERNET, never SEND_SMS, never QUERY_ALL_PACKAGES (package visibility by `<queries>` for Shizuku and the named foreign carrier packages only)
-Languages      : English and Kiswahili (strings reviewed by Brian before release)
+Languages      : English only (Kiswahili removed before v1.0, as-built D13)
 Target SDK     : 37 (Android 17); minSdk 34; capability probe decides, not the version number
 Closed tools   : Google Android OS, GitHub (repo, Actions, Releases)
 RAM ceiling    : 80 MB PSS on the phone (target, F15); Lenovo build under -Xmx3g (F1)

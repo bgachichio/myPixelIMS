@@ -193,7 +193,6 @@
     <string name="st_light">Light</string>
     <string name="st_dark">Dark</string>
     <string name="st_text">Text size</string>
-    <string name="st_language">Language</string>
     <string name="st_behaviour">Behaviour</string>
     <string name="st_reapply_h">After a restart, turn the same settings back on when Shizuku starts, and check them again</string>
     <string name="st_about">About</string>
