@@ -65,7 +65,14 @@ object Store {
 
     fun markOwnWrite() = prefs.edit().putLong(KEY_OWN_WRITE, SystemClock.elapsedRealtime()).apply()
 
-    fun sinceOwnWriteMs(): Long = SystemClock.elapsedRealtime() - prefs.getLong(KEY_OWN_WRITE, -1_000_000L)
+    fun sinceOwnWriteMs(): Long {
+        val since = SystemClock.elapsedRealtime() - prefs.getLong(KEY_OWN_WRITE, -1_000_000L)
+        // The clock restarts at boot: a mark from an earlier boot reads negative and means long ago.
+        return if (since < 0) Long.MAX_VALUE else since
+    }
+
+    /** Boot: the clock restarted, so an earlier boot's mark means nothing. */
+    fun forgetOwnWrite() = prefs.edit().remove(KEY_OWN_WRITE).apply()
 
     // ---- Re-apply guard: 3 per boot ----------------------------------------------------------
 

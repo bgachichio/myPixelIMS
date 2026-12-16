@@ -2,6 +2,7 @@
 
 package org.gachichio.pixelims
 
+import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -71,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +97,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.gachichio.pixelims.core.Allowlist
+import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.BrokerContract
 import org.gachichio.pixelims.core.BrokerRequest
 import org.gachichio.pixelims.core.Controls
@@ -111,7 +115,11 @@ import org.gachichio.pixelims.privileged.ShizukuGate
 @Composable
 fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions: () -> Unit, finishSetup: () -> Unit) {
     val run = Model.run
-    val undone = remember(Model.events) { Store.pendingUndone() }
+    val undone = Model.undone
+    // The leaving screen keeps drawing its last state while it fades, instead of going blank.
+    val held = remember { Held() }
+    run?.let { held.run = it }
+    undone?.let { held.undone = it }
     val key: Any =
         when {
             run != null && route != Route.Setup -> "run"
@@ -181,18 +189,23 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
         AnimatedContent(
             targetState = key,
             transitionSpec = {
+                // Deeper screens come in from the right; going back, the shallower one from the left.
+                val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
                 (
                     fadeIn(tween(Motion.SCREEN_MS, easing = Motion.decelerate)) +
-                        slideInHorizontally(tween(Motion.SCREEN_MS, easing = Motion.decelerate)) { it / 10 }
+                        slideInHorizontally(tween(Motion.SCREEN_MS, easing = Motion.decelerate)) { dir * it / 10 }
                     ) togetherWith
-                    fadeOut(tween(Motion.SCREEN_MS / 2))
+                    (
+                        fadeOut(tween(Motion.SCREEN_MS / 2)) +
+                            slideOutHorizontally(tween(Motion.SCREEN_MS, easing = Motion.standard)) { -dir * it / 20 }
+                        )
             },
             label = "screen"
         ) { k ->
             val menu: () -> Unit = { scope.launch { drawer.open() } }
             when (k) {
-                "run" -> run?.let { ApplyingScreen(it) }
-                "undone" -> undone?.let { UndoneScreen(it.subId, it.reason) }
+                "run" -> (Model.run ?: held.run)?.let { ApplyingScreen(it) }
+                "undone" -> (Model.undone ?: held.undone)?.let { UndoneScreen(it.subId, it.reason) }
                 Route.Setup -> SetupScreen(askPermissions, finishSetup)
                 Route.Home -> HomeScreen(menu, go) { review = it }
                 is Route.SimSettings -> SimSettingsScreen(k.subId, back) { review = it }
@@ -203,6 +216,18 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
         }
     }
     review?.let { r -> ReviewSheet(r, onDismiss = { review = null }) }
+}
+
+/** The last run and rollback shown, kept outside state: written during composition, read on exit. */
+private class Held {
+    var run: RunState? = null
+    var undone: ApplyEvent? = null
+}
+
+private fun depth(key: Any): Int = when (key) {
+    Route.Setup, Route.Home -> 0
+    "run", "undone" -> 2
+    else -> 1
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -341,7 +366,8 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
     val installed = shizuku != ShizukuGate.Status.NOT_INSTALLED
     val running = installed && shizuku != ShizukuGate.Status.NOT_RUNNING
     val allowed = shizuku == ShizukuGate.Status.READY || shizuku == ShizukuGate.Status.CERT_MISMATCH
-    val perms = RUNTIME_PERMISSIONS.all { Phone.granted(ctx, it) }
+    val perms = RUNTIME_PERMISSIONS.all { it in Model.granted }
+    var asked by rememberSaveable { mutableStateOf(false) }
     Page(stringResource(R.string.app_name), bottom = {
         Primary(stringResource(R.string.setup_done), enabled = allowed && perms, onClick = finish)
     }) {
@@ -352,9 +378,19 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
         }
         SetupStep(2, stringResource(R.string.setup_2), stringResource(R.string.setup_2_h), running, stringResource(R.string.setup_2_a)) { openShizuku(ctx) }
         SetupStep(3, stringResource(R.string.setup_3), stringResource(R.string.setup_3_h), allowed, stringResource(R.string.setup_3_a)) {
-            ShizukuGate.requestPermission { Model.refresh(ctx) }
+            ShizukuGate.requestPermission { Model.refreshAsync(ctx) }
         }
-        SetupStep(4, stringResource(R.string.setup_4), stringResource(R.string.setup_4_h), perms, stringResource(R.string.setup_4_a), askPermissions)
+        SetupStep(4, stringResource(R.string.setup_4), stringResource(R.string.setup_4_h), perms, stringResource(R.string.setup_4_a)) {
+            // Once Android stops showing the dialog (denied twice), only app settings can grant it.
+            val activity = ctx as? Activity
+            val missing = RUNTIME_PERMISSIONS.filterNot { it in Model.granted }
+            if (asked && activity != null && missing.none { activity.shouldShowRequestPermissionRationale(it) }) {
+                openAppSettings(ctx)
+            } else {
+                asked = true
+                askPermissions()
+            }
+        }
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (perms && !nm.canUseFullScreenIntent()) {
             TextButton(onClick = {
@@ -494,7 +530,9 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                 else -> Unit
             }
             if (sim.status == SimStatus.ACTIVE || sim.status == SimStatus.CHECKED) {
-                TextButton(onClick = { startUndo(ctx, sim.info.subId) }, enabled = blocked == null, modifier = Modifier.fillMaxWidth()) {
+                // Undo only ever goes back to stock, so a closed route or missing calling access never blocks it.
+                val undoOk = blocked == null || blocked == Blocked.ROUTE_CLOSED || blocked == Blocked.CALL_PERMISSION
+                TextButton(onClick = { startUndo(ctx, sim.info.subId) }, enabled = undoOk, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.home_undo))
                 }
             }
@@ -516,7 +554,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
             }
         }
         TextButton(onClick = { go(Route.Health) }, modifier = Modifier.fillMaxWidth()) {
-            val todo = healthTodo(ctx)
+            val todo = healthTodo()
             Text(if (todo == 0) stringResource(R.string.home_health_ok) else stringResource(R.string.home_health_todo, todo))
         }
         SignOff()
@@ -535,16 +573,15 @@ private fun blockedAction(ctx: Context, b: Blocked) {
     when (b) {
         Blocked.SHIZUKU_MISSING -> openUrl(ctx, SHIZUKU_PLAY)
         Blocked.SHIZUKU_STOPPED -> openShizuku(ctx)
-        Blocked.SHIZUKU_PERMISSION -> ShizukuGate.requestPermission { Model.refresh(ctx) }
+        Blocked.SHIZUKU_PERMISSION -> ShizukuGate.requestPermission { Model.refreshAsync(ctx) }
         Blocked.PHONE_PERMISSION, Blocked.CALL_PERMISSION -> openAppSettings(ctx)
         Blocked.CERT_MISMATCH, Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/issues")
-        Blocked.IN_CALL -> Model.refresh(ctx)
+        Blocked.IN_CALL -> Model.refreshAsync(ctx)
         Blocked.CLEAR_OWED -> ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
-private fun healthTodo(ctx: Context): Int =
-    Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Phone.wirelessDebuggingOn(ctx)) 1 else 0) + Phone.foreignCarrierApps(ctx).size
+private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size
 
 // ---------------------------------------------------------------------------------------------
 // Review sheet: generated from the same table the broker uses (S4-9)
@@ -553,7 +590,7 @@ private fun healthTodo(ctx: Context): Int =
 @Composable
 private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val sim = Phone.sim(ctx, request.subId) ?: return onDismiss()
+    val sim = Model.sims.firstOrNull { it.info.subId == request.subId }?.info ?: return onDismiss()
     val selection = BrokerContract.selection(request)
     val keys = BrokerContract.keysToWrite(request)
     val live = remember(request) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
@@ -628,6 +665,7 @@ private fun ApplyingScreen(run: RunState) {
         }
     }
     val passed = run.finished == SafetyNet.Verdict.Pass
+    val failed = run.finished is SafetyNet.Verdict.Fail
     val done = listOf(run.write, run.register, run.ussd).count { it == StepState.PASSED || it == StepState.SKIPPED }
     val tones = LocalTones.current
     Page(stringResource(R.string.app_name), bottom = {
@@ -636,7 +674,7 @@ private fun ApplyingScreen(run: RunState) {
                 Primary(stringResource(R.string.a_all_worked)) {
                     Store.setChecked(run.subId)
                     Model.clearRun()
-                    Model.refresh(ctx)
+                    Model.refreshAsync(ctx)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
@@ -650,6 +688,12 @@ private fun ApplyingScreen(run: RunState) {
                 }
             }
 
+            // A failed check is being put back to stock; the Undone screen follows when it lands.
+            failed -> Primary(stringResource(R.string.ok)) {
+                Model.clearRun()
+                Model.refreshAsync(ctx)
+            }
+
             run.finished == null && run.write == StepState.FAILED && run.note != null ->
                 Primary(stringResource(R.string.ok)) { Model.clearRun() }
 
@@ -657,19 +701,39 @@ private fun ApplyingScreen(run: RunState) {
         }
     }) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Ring(if (passed) 1f else done / 4f, if (passed) MaterialTheme.colorScheme.primary else tones.amber, pulse = passed) {
+            Ring(
+                if (passed) 0.75f else done / 4f,
+                when {
+                    passed -> MaterialTheme.colorScheme.primary
+                    failed -> tones.coral
+                    else -> tones.amber
+                },
+                pulse = passed
+            ) {
                 Text(
-                    if (passed) "3/4" else "%d:%02d".format(left / 60, left % 60),
+                    if (passed || failed) "$done/4" else "%d:%02d".format(left / 60, left % 60),
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
             Text(
-                stringResource(if (passed) R.string.ap_your_turn else R.string.ap_title),
+                stringResource(
+                    when {
+                        passed -> R.string.ap_your_turn
+                        failed -> R.string.ap_undoing
+                        else -> R.string.ap_title
+                    }
+                ),
                 style = MaterialTheme.typography.headlineLarge,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 12.dp)
             )
-            Body(if (passed) stringResource(R.string.ap_your_turn_h) else pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S))
+            Body(
+                when {
+                    passed -> stringResource(R.string.ap_your_turn_h)
+                    failed -> stringResource(R.string.ap_undoing_h)
+                    else -> pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S)
+                }
+            )
         }
         Step(1, stringResource(R.string.ap_1), stringResource(R.string.ap_1_h), run.write)
         Step(2, stringResource(R.string.ap_2), stringResource(R.string.ap_2_h), run.register)
@@ -743,7 +807,7 @@ private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
             Body(stringResource(R.string.ap_your_turn_h))
             Primary(stringResource(R.string.a_all_worked)) {
                 Store.setChecked(subId)
-                Model.refresh(ctx)
+                Model.refreshAsync(ctx)
                 onDismiss()
             }
             OutlinedButton(
@@ -770,7 +834,7 @@ private fun UndoneScreen(subId: Int, reason: String) {
     Page(stringResource(R.string.app_name), bottom = {
         Primary(stringResource(R.string.ok)) {
             Store.dismissUndone()
-            Model.refresh(ctx)
+            Model.refreshAsync(ctx)
         }
     }) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -814,7 +878,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
         Page(stringResource(R.string.nav_home), onBack = back) { Body(stringResource(R.string.home_no_sim_h)) }
         return
     }
-    val stored = Store.stored(subId)?.takeIf { sim.matches(it) }
+    val stored = remember(subId, Model.sims) { Store.stored(subId)?.takeIf { sim.matches(it) } }
     val initial = stored?.let { BrokerContract.selection(it.request) } ?: Selection(emptySet())
     val preset = sim.preset
     var sel by remember(subId) { mutableStateOf(initial) }
@@ -946,10 +1010,10 @@ private fun HealthScreen(back: () -> Unit) {
         }
         HealthRow(
             stringResource(R.string.he_debug),
-            stringResource(if (Phone.wirelessDebuggingOn(ctx)) R.string.he_debug_on else R.string.he_debug_off),
-            ok = !Phone.wirelessDebuggingOn(ctx)
+            stringResource(if (Model.debugOn) R.string.he_debug_on else R.string.he_debug_off),
+            ok = !Model.debugOn
         )
-        val foreign = Phone.foreignCarrierApps(ctx)
+        val foreign = Model.foreignApps
         HealthRow(
             stringResource(R.string.he_foreign),
             if (foreign.isEmpty()) stringResource(R.string.he_foreign_none) else stringResource(R.string.he_foreign_some, foreign.joinToString()),
@@ -960,12 +1024,14 @@ private fun HealthScreen(back: () -> Unit) {
         Section(stringResource(R.string.he_not_tested))
         sims.forEach { s ->
             val cfg =
-                Phone.liveConfig(
-                    ctx,
-                    s.info.subId,
-                    CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL,
-                    CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
-                )
+                remember(s.info.subId, events) {
+                    Phone.liveConfig(
+                        ctx,
+                        s.info.subId,
+                        CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL,
+                        CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
+                    )
+                }
             val imsFirst = cfg?.getBoolean(CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL)
             val smsIms = cfg?.getBoolean(CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL)
             HealthRow(

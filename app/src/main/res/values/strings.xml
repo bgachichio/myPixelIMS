@@ -72,7 +72,7 @@
     <string name="b_phone_a">Open app settings</string>
     <string name="b_call">Calling access is off, so the balance check cannot run</string>
     <string name="b_call_a">Open app settings</string>
-    <string name="b_route">This Android version closed the route myPixelIMS uses. Nothing was changed.</string>
+    <string name="b_route">The last change could not reach the phone's settings. Try again, or check for an update.</string>
     <string name="b_route_a">Check for an update</string>
     <string name="b_incall">Waiting for the call to end</string>
     <string name="b_incall_a">Check again</string>
@@ -139,12 +139,14 @@
     <string name="ap_3_h">%1$s replied over 3G/2G. Reply not stored</string>
     <string name="ap_3_skip">No check code for this network</string>
     <string name="ap_4">Your turn</string>
+    <string name="ap_undoing">Putting it back</string>
+    <string name="ap_undoing_h">A check did not pass, so this SIM is going back to stock.</string>
     <string name="ap_4_h">One call out, one call in, one SMS, and open *334#</string>
     <string name="ap_your_turn">Your turn</string>
     <string name="ap_your_turn_h">One call out, one call in, one SMS, and open *334#. About 2 minutes, no timer.</string>
     <string name="note_in_call">A call is in progress. Nothing was written; try again after it ends.</string>
     <string name="note_ecbm">The phone is in emergency callback mode. Nothing was written.</string>
-    <string name="note_route">This Android version closed the route myPixelIMS uses. Nothing was written.</string>
+    <string name="note_route">The change could not reach the phone's settings on this Android version.</string>
     <string name="note_failed">The change could not be made, so it was cleared.</string>
     <string name="u_title">Back to stock</string>
     <string name="u_sub">Calls work on 3G/2G, as before</string>

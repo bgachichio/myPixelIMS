@@ -4,9 +4,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.concurrent.Executors
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.privileged.ShizukuGate
@@ -39,6 +41,9 @@ enum class Blocked { SHIZUKU_MISSING, SHIZUKU_STOPPED, SHIZUKU_PERMISSION, CERT_
 object Model {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Binder and disk reads for the UI happen here, never on the main thread (frame pacing). */
+    private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "pims-reader") }
+
     var sims by mutableStateOf(emptyList<Sim>())
         private set
     var shizuku by mutableStateOf(ShizukuGate.Status.NOT_INSTALLED)
@@ -50,6 +55,24 @@ object Model {
     var routeClosed by mutableStateOf(false)
         private set
     var inCall by mutableStateOf(false)
+        private set
+
+    /** The last rollback Brian has not seen yet: the Undone screen. */
+    var undone by mutableStateOf<ApplyEvent?>(null)
+        private set
+
+    /** Health items outside the SIMs: wireless debugging left on, plus each foreign carrier app. */
+    var debugOn by mutableStateOf(false)
+        private set
+    var foreignApps by mutableStateOf(emptyList<String>())
+        private set
+
+    /** Runtime permissions granted, so Setup redraws when Brian returns from app settings. */
+    var granted by mutableStateOf(emptySet<String>())
+        private set
+
+    /** False until the first read lands; the activity holds its first frame until then. */
+    var loaded by mutableStateOf(false)
         private set
 
     fun onMain(block: () -> Unit) = if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block).let { }
@@ -77,11 +100,34 @@ object Model {
         val gate = ShizukuGate.status(app)
         val call = Phone.inCall(app)
         val ev = Store.events()
+        val debug = Phone.wirelessDebuggingOn(app)
+        val foreign = Phone.foreignCarrierApps(app)
+        val perms = RUNTIME_PERMISSIONS.filter { Phone.granted(app, it) }.toSet()
         onMain {
             sims = list
             shizuku = gate
             inCall = call
             events = ev
+            this.undone = undone
+            debugOn = debug
+            foreignApps = foreign
+            granted = perms
+            loaded = true
+        }
+    }
+
+    /** [refresh] off the main thread; [then] runs on the main thread once the new state is in. */
+    fun refreshAsync(context: Context, then: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        reader.execute {
+            try {
+                refresh(app)
+            } catch (e: Exception) {
+                Log.e("pims.Model", "refresh failed", e)
+            } finally {
+                onMain { loaded = true } // never hold the first frame on a failed read
+                then?.let { main.post(it) }
+            }
         }
     }
 
@@ -90,6 +136,7 @@ object Model {
         return when {
             sims.any { it.status == SimStatus.OWED } -> Blocked.CLEAR_OWED
             !Phone.canReadPhone(app) -> Blocked.PHONE_PERMISSION
+            sims.any { it.info.checkCode != null } && !Phone.canCall(app) -> Blocked.CALL_PERMISSION
             shizuku == ShizukuGate.Status.NOT_INSTALLED -> Blocked.SHIZUKU_MISSING
             shizuku == ShizukuGate.Status.NOT_RUNNING -> Blocked.SHIZUKU_STOPPED
             shizuku == ShizukuGate.Status.NO_PERMISSION -> Blocked.SHIZUKU_PERMISSION
