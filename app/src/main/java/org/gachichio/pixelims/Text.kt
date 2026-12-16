@@ -4,7 +4,7 @@ import org.gachichio.pixelims.core.FiveG
 import org.gachichio.pixelims.core.SafetyNet.Reason
 import org.gachichio.pixelims.core.Toggle
 
-/** Enum -> string resource, in one place, so English and Kiswahili cover the same set. */
+/** Enum -> string resource, in one place. */
 object Text {
     fun reason(r: Reason) = when (r) {
         Reason.IMS_NOT_REGISTERED -> R.string.reason_ims

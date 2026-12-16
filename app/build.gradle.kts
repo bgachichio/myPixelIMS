@@ -36,7 +36,7 @@ android {
         includeInApk = false
         includeInBundle = false
     }
-    androidResources { localeFilters += listOf("en", "sw") }
+    androidResources { localeFilters += listOf("en") }
     lint {
         abortOnError = true
         checkReleaseBuilds = true

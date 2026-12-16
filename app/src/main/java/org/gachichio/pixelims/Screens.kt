@@ -1079,9 +1079,6 @@ private fun SettingsScreen(back: () -> Unit) {
                     }, shape = SegmentedButtonDefaults.itemShape(i, scales.size)) { Text("A", fontSize = (12 + i * 3).sp) }
                 }
             }
-            TextButton(onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, "package:${ctx.packageName}".toUri()))
-            }) { Text(stringResource(R.string.st_language)) }
         }
         Section(stringResource(R.string.st_behaviour))
         Card {
