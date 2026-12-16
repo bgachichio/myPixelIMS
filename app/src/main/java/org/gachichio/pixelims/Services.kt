@@ -21,6 +21,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.telephony.CarrierConfigManager
 import android.util.Log
+import java.util.concurrent.atomic.AtomicInteger
 import org.gachichio.pixelims.core.BrokerContract
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.privileged.ShizukuGate
@@ -33,8 +34,9 @@ class PixelImsApp : Application() {
         Notifier.channels(this)
         // Shizuku arriving late (Wi-Fi joined after boot) re-applies through an expedited job (I2).
         ShizukuGate.watch {
-            Model.refresh(this)
-            if (Store.reapply && Store.allStored().isNotEmpty()) ReapplyJob.schedule(this)
+            Model.refreshAsync(this) {
+                if (Store.reapply && Store.allStored().isNotEmpty()) ReapplyJob.schedule(this)
+            }
         }
     }
 }
@@ -44,6 +46,9 @@ class PixelImsApp : Application() {
  * Apply, or from BOOT_COMPLETED for the re-apply; one partial wake lock, 120 s at most.
  */
 class VerifyService : Service() {
+    /** Tasks queued on the engine; the service leaves the foreground only when the last ends. */
+    private val pending = AtomicInteger()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -51,11 +56,13 @@ class VerifyService : Service() {
         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pims:check")
         val action = intent?.action
         val args = intent?.extras?.let { e -> e.keySet().associateWith { e.getString(it) } }
+        pending.incrementAndGet()
         Engine.submit {
             lock.acquire(SafetyNet.SERVICE_MAX_MS)
             try {
                 when (action) {
-                    ACTION_APPLY -> BrokerContract.parse(args.orEmpty())?.let { Engine.apply(this, it, Engine.Trigger.USER) }
+                    ACTION_APPLY ->
+                        BrokerContract.parse(args.orEmpty())?.let { Engine.apply(this, it, Engine.Trigger.USER) } ?: Model.clearRun()
 
                     ACTION_UNDO -> args?.get(BrokerContract.ARG_SUB)?.toIntOrNull()?.let { Engine.undo(this, it) }
 
@@ -66,7 +73,7 @@ class VerifyService : Service() {
                 }
             } finally {
                 if (lock.isHeld) lock.release()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                if (pending.decrementAndGet() == 0) stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
         }
@@ -87,11 +94,18 @@ class VerifyService : Service() {
     }
 }
 
-/** Late triggers: an expedited job, which posts its notice before writing (S4-13, F5-2). */
+/**
+ * Late triggers: an expedited job, which posts its notice before writing (S4-13, F5-2). It posts
+ * nothing when every stored set is already live, so a cold start never flashes a notice.
+ */
 class ReapplyJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        Notifier.tapToRestore(this)
         Engine.submit {
+            if (!Engine.needsReapply(this)) {
+                jobFinished(params, false)
+                return@submit
+            }
+            Notifier.tapToRestore(this)
             val done = Engine.reapplyAll(this, waitForShizuku = false)
             if (done && Store.allStored().all { s -> Phone.overridesLive(this, s) }) Notifier.cancelTapToRestore(this)
             jobFinished(params, false)
@@ -170,6 +184,7 @@ class BootReceiver : BroadcastReceiver() {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
                 Store.clearAllOwed() // a restart cleared every in-memory override
+                Store.forgetOwnWrite()
                 if (Store.reapply && Store.allStored().isNotEmpty()) {
                     VerifyService.start(context, VerifyService.ACTION_REAPPLY)
                 }
@@ -190,12 +205,13 @@ class BootReceiver : BroadcastReceiver() {
 class StatusTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
-        Model.refresh(this)
-        val on = Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
-        qsTile?.apply {
-            state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            subtitle = getString(if (on) R.string.tile_on else R.string.tile_off)
-            updateTile()
+        Model.refreshAsync(this) {
+            val on = Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
+            qsTile?.apply {
+                state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                subtitle = getString(if (on) R.string.tile_on else R.string.tile_off)
+                updateTile()
+            }
         }
     }
 

@@ -6,15 +6,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,8 +67,41 @@ class MainActivity : ComponentActivity() {
         UiPrefs.load()
         // An overlay app cannot steer a tap onto Apply or Undo (M7 row 8, T28).
         window.decorView.filterTouchesWhenObscured = true
-        setContent { PimsTheme(UiPrefs.theme, UiPrefs.fontScale) { AppRoot() } }
+        setContent {
+            // System bar icons follow the in-app theme, not only the phone's (designer §12).
+            val dark = UiPrefs.theme == 2 || (UiPrefs.theme == 0 && isSystemInDarkTheme())
+            DisposableEffect(dark) {
+                enableEdgeToEdge(
+                    SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    SystemBarStyle.auto(NAV_LIGHT_SCRIM, NAV_DARK_SCRIM) { dark }
+                )
+                onDispose {}
+            }
+            PimsTheme(UiPrefs.theme, UiPrefs.fontScale) { AppRoot() }
+        }
+        holdFirstFrame()
         handle(intent)
+    }
+
+    private companion object {
+        // The scrims enableEdgeToEdge() uses by default, for three-button navigation.
+        val NAV_LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
+        val NAV_DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+    }
+
+    /** Keeps the system splash up until the first read lands, so Home never draws empty. */
+    private fun holdFirstFrame() {
+        if (Model.loaded) return
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (!Model.loaded) return false
+                    content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
+                }
+            }
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,7 +111,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        Model.refresh(this)
+        // A route failure may have been passing; let Brian try again on each visit.
+        Model.markRouteClosed(false)
+        Model.refreshAsync(this)
     }
 
     /** "Tap to turn HD calls back on": the visible activity may start the foreground check. */
@@ -137,10 +178,9 @@ fun AppRoot() {
     var refreshTick by remember { mutableIntStateOf(0) }
     val permissions =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            Model.refresh(context)
             refreshTick++
         }
-    LaunchedEffect(refreshTick) { Model.refresh(context) }
+    LaunchedEffect(refreshTick) { Model.refreshAsync(context) }
 
     fun go(r: Route) {
         if (r == Route.Home) {

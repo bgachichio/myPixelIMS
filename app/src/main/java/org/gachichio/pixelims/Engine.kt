@@ -25,6 +25,9 @@ import org.gachichio.pixelims.privileged.ShizukuGate
 object Engine {
     private const val TAG = "pims.Engine"
     private const val HANGUP_POLL_MS = 2_000L
+    private const val RETRY_FIRST_MS = 10_000L
+    private const val RETRY_MAX_MS = 60_000L
+    private const val RETRY_TRIES = 12
     private const val SHIZUKU_WAIT_MS = 100_000L
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "pims-engine") }
@@ -44,7 +47,13 @@ object Engine {
 
     /** Applies [request] to one SIM and verifies it. Returns the verdict (null: nothing was written). */
     fun apply(context: Context, request: BrokerRequest, trigger: Trigger): Verdict? {
-        val sim = Phone.sim(context, request.subId) ?: return null
+        val sim = Phone.sim(context, request.subId)
+        // Without calling access the balance check cannot run, so the write would always roll back.
+        if (sim == null || (sim.checkCode != null && !Phone.canCall(context))) {
+            Model.clearRun()
+            Model.refresh(context)
+            return null
+        }
         abort = false
         Model.startRun(sim.subId)
         Model.refresh(context)
@@ -109,13 +118,20 @@ object Engine {
                 )
                 Store.setDailyFailures(sim.subId, 0)
                 DailyCheckJob.schedule(context)
-                if (trigger == Trigger.REAPPLY) Notifier.reapplied(context, sim)
-                Model.updateRun { it.copy(finished = outcome) }
+                if (trigger == Trigger.REAPPLY) {
+                    // Nobody started this run on screen, so it leaves no screen behind.
+                    Notifier.reapplied(context, sim)
+                    Model.clearRun()
+                } else {
+                    Model.updateRun { it.copy(finished = outcome) }
+                }
             }
 
             is Verdict.Fail -> {
                 Model.updateRun { it.copy(finished = outcome) }
                 rollback(context, sim.subId, outcome.reason)
+                // The Undone screen takes over and says why (mock-up screen 6).
+                Model.clearRun()
             }
         }
         Model.refresh(context)
@@ -148,32 +164,11 @@ object Engine {
         Store.markOwed(subId)
         Store.deleteStored(subId)
         Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name))
-        while (true) {
-            val error = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) ?: OK }
-            when {
-                error == null -> {
-                    Log.e(TAG, "clear owed: Shizuku not available")
-                    Notifier.clearOwed(context)
-                    break
-                }
-
-                error == OK -> {
-                    Store.clearOwed(subId)
-                    Notifier.rolledBack(context, subId, reason)
-                    break
-                }
-
-                BrokerRunner.isCallBlocked(error) -> {
-                    Model.refresh(context)
-                    while (Phone.inCall(context)) Thread.sleep(HANGUP_POLL_MS)
-                }
-
-                else -> {
-                    Log.e(TAG, "clear failed: $error")
-                    Notifier.clearOwed(context)
-                    break
-                }
-            }
+        if (clear(context, subId)) {
+            Store.clearOwed(subId)
+            Notifier.rolledBack(context, subId, reason)
+        } else {
+            Notifier.clearOwed(context)
         }
         Model.refresh(context)
     }
@@ -183,9 +178,56 @@ object Engine {
         Store.markOwed(subId)
         Store.deleteStored(subId)
         Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_UNDONE, "by tap"))
-        val result = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) ?: OK }
-        if (result == OK) Store.clearOwed(subId) else Notifier.clearOwed(context)
+        if (clear(context, subId)) Store.clearOwed(subId) else Notifier.clearOwed(context)
         Model.refresh(context)
+    }
+
+    /**
+     * Sends CLEAR until it lands. A call waits for hang-up and retries at once. Emergency callback
+     * mode, or a call the app cannot see, retries on a backoff (10 s doubling to 60 s, about 10 min
+     * in all), never in a tight loop. False: Shizuku is gone or the clear failed, so it is owed.
+     */
+    private fun clear(context: Context, subId: Int): Boolean {
+        var wait = RETRY_FIRST_MS
+        repeat(RETRY_TRIES) {
+            val error = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) ?: OK }
+            when {
+                error == null -> {
+                    Log.e(TAG, "clear owed: Shizuku not available")
+                    return false
+                }
+
+                error == OK -> return true
+
+                BrokerRunner.isCallBlocked(error) -> {
+                    Model.refresh(context)
+                    if (Phone.inCall(context)) {
+                        while (Phone.inCall(context)) Thread.sleep(HANGUP_POLL_MS)
+                    } else {
+                        Thread.sleep(wait)
+                        wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                    }
+                }
+
+                else -> {
+                    Log.e(TAG, "clear failed: $error")
+                    return false
+                }
+            }
+        }
+        Log.e(TAG, "clear owed: still blocked after $RETRY_TRIES tries")
+        return false
+    }
+
+    /** True when a stored set for an inserted, matching SIM is not live: there is work to re-apply. */
+    fun needsReapply(context: Context): Boolean {
+        if (!Store.reapply) return false
+        val owed = Store.owed()
+        return Store.allStored().any { stored ->
+            stored.subId !in owed &&
+                Phone.sim(context, stored.subId)?.matches(stored) == true &&
+                !Phone.overridesLive(context, stored)
+        }
     }
 
     /**

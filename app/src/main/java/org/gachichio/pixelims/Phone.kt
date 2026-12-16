@@ -31,6 +31,8 @@ object Phone {
 
     fun canReadPhone(context: Context) = granted(context, Manifest.permission.READ_PHONE_STATE)
 
+    fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
+
     @SuppressLint("MissingPermission")
     fun sims(context: Context): List<SimInfo> {
         if (!canReadPhone(context)) return emptyList()

@@ -1,9 +1,9 @@
 package org.gachichio.pixelims.core
 
 /**
- * The 11 controls (build sheet §6): ten switches and one three-state 5G control. Each owns a
- * fixed key set, so a user never sets a key on its own, and the review sheet, the broker and the
- * stored record all read the same table (S4-9).
+ * The 5 controls: four switches and 5G. Each owns a fixed key set, so a user never sets a key on
+ * its own, and the review sheet, the broker and the stored record all read the same table (S4-9).
+ * Bits keep their first-build numbers; the gaps are controls cut on 2026-12-16 (as-built D14).
  */
 enum class Toggle(val bit: Int, val values: Map<String, Any>) {
     VOLTE(
@@ -16,7 +16,6 @@ enum class Toggle(val bit: Int, val values: Map<String, Any>) {
         )
     ),
     VIDEO(1, mapOf("carrier_vt_available_bool" to true)),
-    VONR(2, mapOf("vonr_enabled_bool" to true, "vonr_setting_visibility_bool" to true)),
     WIFI_CALLING(
         3,
         mapOf(
@@ -27,23 +26,14 @@ enum class Toggle(val bit: Int, val values: Map<String, Any>) {
             "show_wifi_calling_icon_in_status_bar_bool" to true
         )
     ),
-    WIFI_CALLING_ABROAD(
-        4,
-        mapOf("carrier_default_wfc_ims_roaming_enabled_bool" to true, "editable_wfc_roaming_mode_bool" to true)
-    ),
-    BACKUP_CALLING(5, mapOf("carrier_cross_sim_ims_available_bool" to true)),
-    CALL_FORWARDING_4G(6, mapOf("carrier_supports_ss_over_ut_bool" to true)),
-    LTE_PLUS_ICON(7, mapOf("hide_lte_plus_data_icon_bool" to false, "lte_plus_threshold_bandwidth_khz_int" to 0)),
-    SHOW_4G(8, mapOf("show_4g_for_lte_data_icon_bool" to true, "always_show_data_rat_icon_bool" to true)),
     USSD_CS(9, mapOf("carrier_ussd_method_int" to 2))
 }
 
-/** 5G is one control because NSA and SA both write the same key. */
+/** 5G on or off. On means NSA, the 5G Kenyan networks run today; SA returns when one launches it. */
 enum class FiveG(val code: Int, val availabilities: IntArray?) {
     /** Writes nothing: the carrier's own setting stays. */
     CARRIER_DEFAULT(0, null),
-    NSA(1, intArrayOf(1)),
-    NSA_SA(2, intArrayOf(1, 2))
+    NSA(1, intArrayOf(1))
 }
 
 data class Selection(val toggles: Set<Toggle>, val fiveG: FiveG = FiveG.CARRIER_DEFAULT) {
@@ -62,17 +52,12 @@ object Controls {
     private const val TOGGLE_BITS = (1 shl FIVE_G_SHIFT) - 1
     const val MAX_MASK = (2 shl FIVE_G_SHIFT) or TOGGLE_BITS
 
-    /** VoNR needs 5G SA; Wi-Fi calling abroad needs Wi-Fi calling; video, backup calling and call forwarding need 4G calling. */
-    fun parentOn(toggle: Toggle, s: Selection): Boolean = when (toggle) {
-        Toggle.VONR -> s.fiveG == FiveG.NSA_SA
-        Toggle.WIFI_CALLING_ABROAD -> Toggle.WIFI_CALLING in s.toggles
-        Toggle.VIDEO, Toggle.BACKUP_CALLING, Toggle.CALL_FORWARDING_4G -> Toggle.VOLTE in s.toggles
-        else -> true
-    }
+    /** Video calls need 4G calling. */
+    fun parentOn(toggle: Toggle, s: Selection): Boolean = toggle != Toggle.VIDEO || Toggle.VOLTE in s.toggles
 
     fun encode(s: Selection): Int = s.toggles.fold(s.fiveG.code shl FIVE_G_SHIFT) { m, t -> m or (1 shl t.bit) }
 
-    /** Null for any mask a real Selection cannot produce (unknown bits, 5G code 3, a broken dependency). */
+    /** Null for any mask a real Selection cannot produce (unknown or cut bits, 5G code 2 or 3, a broken dependency). */
     fun decode(mask: Int): Selection? {
         if (mask < 0 || mask > MAX_MASK) return null
         val five = FiveG.entries.firstOrNull { it.code == mask shr FIVE_G_SHIFT } ?: return null

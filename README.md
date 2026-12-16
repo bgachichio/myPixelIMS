@@ -13,9 +13,9 @@ Built for the Pixel 9 Pro on Android 17. It is a fork of [Pixel IMS](https://git
 | | |
 |---|---|
 | Presets | Safaricom (639-02): VoLTE, video calls, 5G NSA, USSD over 3G/2G; check code `*144#`. Airtel (639-03) appears once its check code is confirmed on a phone. |
-| Controls | 11 per SIM: 4G calling, video, 5G calling (VoNR), Wi-Fi calling, Wi-Fi calling abroad, backup calling, call forwarding over 4G, 4G+ icon, "4G" label, USSD route, and 5G (network default, NSA, or NSA and SA). |
+| Controls | 5 per SIM: 4G calling, video calls, Wi-Fi calling, 5G (NSA), and the USSD route that keeps `*144#` and M-PESA on 3G/2G. |
 | Safety net | Write, then IMS registration, then the network's free balance code must answer, all within 90 seconds, or everything is undone. Then you make one call out, one in, one SMS, and open `*334#`. |
-| Never written | Emergency, SMS, MMS, APN, carrier privileges or certificates. 23 keys are allowed; everything else is refused by the broker. |
+| Never written | Emergency, SMS, MMS, APN, carrier privileges or certificates. 13 keys are allowed; everything else is refused by the broker. |
 | Privacy | No internet permission. Nothing leaves the phone. Nothing is backed up. |
 
 ## Install (once a signed release exists)
