@@ -371,11 +371,11 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
         Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 8.dp))
         Body(stringResource(R.string.setup_sub))
         SetupStep(1, stringResource(R.string.setup_1), stringResource(R.string.setup_1_h), installed, stringResource(R.string.setup_1_a)) {
-            openUrl(ctx, SHIZUKU_PLAY)
+            openUrl(ctx, SHIZUKU_GET)
         }
         SetupStep(2, stringResource(R.string.setup_2), stringResource(R.string.setup_2_h), running, stringResource(R.string.setup_2_a)) { openShizuku(ctx) }
         SetupStep(3, stringResource(R.string.setup_3), stringResource(R.string.setup_3_h), allowed, stringResource(R.string.setup_3_a)) {
-            ShizukuGate.requestPermission { Model.refreshAsync(ctx) }
+            askShizuku(ctx)
         }
         SetupStep(4, stringResource(R.string.setup_4), stringResource(R.string.setup_4_h), perms, stringResource(R.string.setup_4_a)) {
             // Once Android stops showing the dialog (denied twice), only app settings can grant it.
@@ -566,11 +566,16 @@ private fun features(s: Selection): String {
     return parts.joinToString(", ")
 }
 
+/** Shizuku's dialog, or Shizuku itself when the dialog cannot show (denied for good, or stopped). */
+private fun askShizuku(ctx: Context) {
+    if (!ShizukuGate.requestPermission { Model.refreshAsync(ctx) }) openShizuku(ctx)
+}
+
 private fun blockedAction(ctx: Context, b: Blocked) {
     when (b) {
-        Blocked.SHIZUKU_MISSING -> openUrl(ctx, SHIZUKU_PLAY)
+        Blocked.SHIZUKU_MISSING -> openUrl(ctx, SHIZUKU_GET)
         Blocked.SHIZUKU_STOPPED -> openShizuku(ctx)
-        Blocked.SHIZUKU_PERMISSION -> ShizukuGate.requestPermission { Model.refreshAsync(ctx) }
+        Blocked.SHIZUKU_PERMISSION -> askShizuku(ctx)
         Blocked.PHONE_PERMISSION, Blocked.CALL_PERMISSION -> openAppSettings(ctx)
         Blocked.CERT_MISMATCH, Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/issues")
         Blocked.IN_CALL -> Model.refreshAsync(ctx)

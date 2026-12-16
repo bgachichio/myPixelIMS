@@ -20,7 +20,7 @@ Built for the Pixel 9 Pro on Android 17. It is a fork of [Pixel IMS](https://git
 
 ## Install (once a signed release exists)
 
-You need [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) from Google Play.
+You need [Shizuku](https://github.com/RikkaApps/Shizuku/releases/latest) 13.6.0 or later, from RikkaApps on GitHub. The Google Play listing has lagged behind; 13.6.0 adds Android 16 QPR1 support and starting itself without root on a trusted Wi-Fi network, so a restart at home needs no tap.
 
 1. Download `myPixelIMS-vX.Y.Z.apk` and its `.sha256` from **Releases**.
 2. Check the file: `sha256sum -c myPixelIMS-vX.Y.Z.apk.sha256`.

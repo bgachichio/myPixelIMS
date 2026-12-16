@@ -23,13 +23,13 @@
     <string name="setup_title">Four steps, once.</string>
     <string name="setup_sub">myPixelIMS turns on 4G and 5G calling for your SIM by changing settings in memory only. A restart always undoes every change.</string>
     <string name="setup_1">Shizuku installed</string>
-    <string name="setup_1_h">From Google Play, signed by RikkaApps</string>
+    <string name="setup_1_h">Version 13.6.0 or later, from RikkaApps on GitHub</string>
     <string name="setup_1_a">Get Shizuku</string>
     <string name="setup_2">Shizuku running</string>
-    <string name="setup_2_h">Turn on \"Start on boot\". myPixelIMS turns wireless debugging off again once Shizuku is up.</string>
+    <string name="setup_2_h">Turn on \"Start on boot\" and trust your home Wi-Fi, so Shizuku starts itself after a restart. myPixelIMS turns wireless debugging off again once Shizuku is up.</string>
     <string name="setup_2_a">Open Shizuku</string>
     <string name="setup_3">Allow myPixelIMS in Shizuku</string>
-    <string name="setup_3_h">Shizuku asks once. \"Allow all the time\" gives myPixelIMS shell access; only one small part of the app ever uses it.</string>
+    <string name="setup_3_h">Shizuku asks once. \"Allow all the time\" gives myPixelIMS shell access; only one small part of the app ever uses it. If you denied it before, allow it in Shizuku.</string>
     <string name="setup_3_a">Ask Shizuku</string>
     <string name="setup_4">Allow the checks and alerts</string>
     <string name="setup_4_h">Phone (to dial the free balance code), phone state (to wait for calls to end) and notifications (to warn you if a change cannot be undone)</string>
