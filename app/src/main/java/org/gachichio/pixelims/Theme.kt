@@ -3,6 +3,7 @@ package org.gachichio.pixelims
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -125,6 +126,11 @@ fun PimsTheme(theme: Int, fontScale: Float, content: @Composable () -> Unit) {
         LocalTones provides if (dark) DarkTones else LightTones,
         LocalDensity provides density
     ) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, content = content)
+        val colours = if (dark) Dark else Light
+        MaterialTheme(colorScheme = colours, typography = Type) {
+            // Text and icons outside a Surface take LocalContentColor, which defaults to black; with no
+            // root Surface that left the top bar and headlines near-black in dark mode (T0 2026-12-17).
+            CompositionLocalProvider(LocalContentColor provides colours.onBackground, content = content)
+        }
     }
 }
