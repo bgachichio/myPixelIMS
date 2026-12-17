@@ -7,7 +7,7 @@ Please report a vulnerability privately through **GitHub > Security > Report a v
 ## What counts
 
 - Any way for another app, a file or a network message to make myPixelIMS write a carrier setting.
-- Any key written outside the 23-key allowlist, or any emergency, SMS, APN or carrier-privilege setting written at all.
+- Any key written outside the 13-key allowlist, or any emergency, SMS, APN or carrier-privilege setting written at all.
 - A change that survives its failed checks (the rollback did not run).
 - Any code outside the `:privileged` module that reaches Shizuku.
 - Anything that sends data off the phone.

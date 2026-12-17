@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="bg">#F5F6FA</color>
+    <!-- Brand teal behind the splash glyph, so the white phone shows on a light background too. -->
+    <color name="brand">#007F6E</color>
 </resources>
