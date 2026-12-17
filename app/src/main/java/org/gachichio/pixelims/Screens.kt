@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.provider.Settings
 import android.telephony.CarrierConfigManager
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -73,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -95,6 +98,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -306,11 +310,19 @@ private fun Card(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = color,
-        modifier = modifier.fillMaxWidth().let { m -> onClick?.let { m.clickable(role = Role.Button, onClick = it) } ?: m }
-    ) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content) }
+    val shape = RoundedCornerShape(20.dp)
+    val inner: @Composable () -> Unit = { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content) }
+    // Surface's own onClick clips the ripple to the rounded corners; a clickable modifier drew it square.
+    if (onClick != null) {
+        Surface(onClick = onClick, shape = shape, color = color, modifier = modifier.fillMaxWidth().semantics { role = Role.Button }, content = inner)
+    } else {
+        Surface(shape = shape, color = color, modifier = modifier.fillMaxWidth(), content = inner)
+    }
+}
+
+/** Android's own haptic ticks, the ones Pixel's Settings uses; silent when the phone's touch feedback is off. */
+private fun View.buzz(kind: Int) {
+    performHapticFeedback(kind)
 }
 
 @Composable
@@ -377,11 +389,14 @@ private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Compos
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val sweep by animateFloatAsState(progress, tween(600, easing = Motion.decelerate), label = "ring")
     val scale = remember { Animatable(1f) }
+    // Once, at the moment it passes: not again on every return to Home (motion table: "500 ms, once").
+    var was by remember { mutableStateOf(pulse) }
     LaunchedEffect(pulse) {
-        if (pulse) {
+        if (pulse && !was) {
             scale.animateTo(1.06f, tween(180, easing = Motion.standard))
             scale.animateTo(1f, tween(320, easing = Motion.decelerate))
         }
+        was = pulse
     }
     Box(Modifier.size(168.dp).scale(scale.value), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -505,8 +520,10 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                         SimStatus.OWED -> 0.25f
                         else -> 0f
                     }
-                Ring(progress, fg, pulse = sim.status == SimStatus.CHECKED) {
-                    Icon(painterResource(R.drawable.ic_call), null, tint = fg, modifier = Modifier.size(44.dp))
+                key(sim.info.subId) {
+                    Ring(progress, fg, pulse = sim.status == SimStatus.CHECKED) {
+                        Icon(painterResource(R.drawable.ic_call), null, tint = fg, modifier = Modifier.size(44.dp))
+                    }
                 }
                 Spacer(Modifier.padding(top = 12.dp))
                 Tag(stringResource(Text.status(sim.status)), fg, bg)
@@ -641,32 +658,48 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
         value = withContext(Dispatchers.IO) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
     }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val view = LocalView.current
+    var technical by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         FilterObscuredTouches()
         Column(
             Modifier.padding(horizontal = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                if (selection ==
-                    null
-                ) {
+            val title =
+                if (selection == null) {
                     stringResource(R.string.r_clear_title, sim.carrier)
                 } else {
                     pluralStringResource(R.plurals.r_title, keys.size, keys.size, sim.carrier)
-                },
-                style = MaterialTheme.typography.headlineSmall
-            )
+                }
+            Text(title, style = MaterialTheme.typography.headlineSmall)
             Body(stringResource(R.string.r_sub, sim.mccMnc.take(3) + "-" + sim.mccMnc.drop(3)))
-            keys.forEach { (k, v) ->
-                @Suppress("DEPRECATION")
-                val before = live?.get(k)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            if (selection == null) {
+                Body(stringResource(R.string.r_clear_h))
+            } else {
+                Section(stringResource(R.string.r_on_after))
+                plainWords(selection).forEach { name ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
                     }
-                    Text("${show(before)} → ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(show(v), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            // Every key that is written stays one tap away, generated from the broker's own table (S4-9).
+            if (keys.isNotEmpty()) {
+                TextButton(onClick = { technical = !technical }) {
+                    Text(stringResource(if (technical) R.string.r_tech_hide else R.string.r_tech_show))
+                }
+            }
+            if (technical) {
+                keys.forEach { (k, v) ->
+                    @Suppress("DEPRECATION")
+                    val before = live?.get(k)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                        Text("${show(before)} → ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(show(v), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             val code = sim.checkCode
@@ -679,6 +712,7 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
                 Button(
                     onClick = {
+                        view.buzz(HapticFeedbackConstants.CONFIRM)
                         startApply(ctx, request)
                         onDismiss()
                     },
@@ -688,6 +722,11 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** The controls a selection leaves on, in the words the SIM settings screen uses. */
+@Composable
+private fun plainWords(s: Selection): List<String> = Toggle.entries.filter { it in s.toggles }.map { stringResource(Text.toggle(it)) } +
+    listOfNotNull(if (s.fiveG != FiveG.CARRIER_DEFAULT) stringResource(R.string.c_5g) else null)
 
 private fun show(v: Any?): String = when (v) {
     null -> "-"
@@ -713,6 +752,12 @@ private fun ApplyingScreen(run: RunState) {
     }
     val passed = run.finished == SafetyNet.Verdict.Pass
     val failed = run.finished is SafetyNet.Verdict.Fail
+    val view = LocalView.current
+    var seen by remember(run.startedAt) { mutableStateOf(run.finished) }
+    LaunchedEffect(run.finished) {
+        if (run.finished != seen) view.buzz(if (passed) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+        seen = run.finished
+    }
     val done = listOf(run.write, run.register, run.ussd).count { it == StepState.PASSED || it == StepState.SKIPPED }
     val tones = LocalTones.current
     Page(stringResource(R.string.app_name), bottom = {
@@ -1005,8 +1050,15 @@ private fun ToggleRow(t: Toggle, sel: Selection, locked: Boolean, onChange: (Boo
 /** One switch with its title and hint; the whole row is the touch target. */
 @Composable
 private fun SwitchRow(title: String, hint: String, on: Boolean, enabled: Boolean, dimmed: Boolean = false, onChange: (Boolean) -> Unit) {
+    val view = LocalView.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!on) }.padding(vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(enabled = enabled, role = Role.Switch) {
+                view.buzz(if (on) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.TOGGLE_ON)
+                onChange(!on)
+            }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
@@ -1205,18 +1257,9 @@ private fun SettingsScreen(back: () -> Unit) {
         }
         Section(stringResource(R.string.st_behaviour))
         Card {
-            Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Switch) {
-                    reapply = !reapply
-                    Store.reapply = reapply
-                },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Title(stringResource(R.string.he_reapply))
-                    Body(stringResource(R.string.st_reapply_h))
-                }
-                Switch(checked = reapply, onCheckedChange = null)
+            SwitchRow(stringResource(R.string.he_reapply), stringResource(R.string.st_reapply_h), on = reapply, enabled = true) { on ->
+                reapply = on
+                Store.reapply = on
             }
         }
         Section(stringResource(R.string.st_about))
