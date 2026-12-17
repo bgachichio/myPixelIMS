@@ -113,6 +113,10 @@
     <string name="r_112">112 and 999 keep working on 3G/2G whatever happens.</string>
     <string name="r_apply">Apply %1$d</string>
     <string name="r_clear">Clear</string>
+    <string name="r_clear_h">Every change on this SIM is cleared and the network\'s own settings come back.</string>
+    <string name="r_on_after">On after you apply</string>
+    <string name="r_tech_show">Show technical details</string>
+    <string name="r_tech_hide">Hide technical details</string>
     <string name="ap_title">Turning on HD calls</string>
     <string name="ap_1">Settings sent</string>
     <string name="ap_1_h">In memory only</string>
