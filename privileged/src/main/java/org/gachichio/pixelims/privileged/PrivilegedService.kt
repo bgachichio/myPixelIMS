@@ -8,7 +8,6 @@ import android.content.Context
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ServiceManager
-import android.telephony.SubscriptionManager
 import android.util.Log
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -35,8 +34,10 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
 
     override fun startBroker(args: Bundle, watcher: IBinder?): String? {
         val map = args.keySet().associateWith { args.getString(it) }
-        val request = BrokerContract.parse(map) ?: return BrokerInstrumentation.ERR_BAD_ARGS
-        if (!isActive(request.subId)) return "subscription not active"
+        val request = BrokerContract.parse(map) ?: return BrokerInstrumentation.ERR_BAD_ARGS.also { Log.w(TAG, "startBroker: bad arguments") }
+        // No SIM check here: this shell process has no telephony service manager on Android 17
+        // (SubscriptionManager throws a NullPointerException), so the broker checks the SIM
+        // itself, inside the app, before it writes anything (as-built D18).
         return try {
             val am = IActivityManager.Stub.asInterface(ServiceManager.getService(Context.ACTIVITY_SERVICE))
             // The connection lives in this shell process, so AMS lets the broker adopt shell permissions.
@@ -51,15 +52,22 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
                     context.applicationInfo.uid / PER_USER_RANGE,
                     null
                 )
-            if (started) null else "startInstrumentation returned false"
+            if (started) {
+                Log.i(TAG, "broker started for subId ${request.subId}")
+                null
+            } else {
+                Log.w(TAG, "startInstrumentation returned false")
+                "startInstrumentation returned false"
+            }
         } catch (e: Throwable) {
             Log.e(TAG, "startBroker failed", e)
             "route closed: ${e.javaClass.simpleName}"
         }
     }
 
+    /** By subId only; an inactive subId reads as not registered, never as another SIM's state. */
     override fun readImsState(subId: Int): Int {
-        if (!isActive(subId)) return IMS_UNKNOWN
+        if (subId < 0) return IMS_UNKNOWN
         return try {
             val telephony = ServiceManager.getService(Context.TELEPHONY_SERVICE) ?: return IMS_UNKNOWN
             val proxy =
@@ -90,13 +98,6 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
         p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0
     } catch (e: Exception) {
         Log.w(TAG, "debugOff failed", e)
-        false
-    }
-
-    private fun isActive(subId: Int): Boolean = try {
-        context.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList.orEmpty().any { it.subscriptionId == subId }
-    } catch (e: Exception) {
-        Log.w(TAG, "active subscription read failed", e)
         false
     }
 

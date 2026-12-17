@@ -27,6 +27,10 @@ object ShizukuGate {
     private const val TAG = "pims.Gate"
     private const val REQUEST_CODE = 7101
     private const val BIND_TIMEOUT_MS = 10_000L
+    private const val BIND_TRIES = 2
+    private const val GONE_WAIT_MS = 3_000L
+    private const val GONE_POLL_MS = 50L
+    private const val SETTLE_MS = 300L
 
     /**
      * SHA-256 of RikkaApps' Shizuku signing certificate. Read from Brian's installed Shizuku at
@@ -126,18 +130,61 @@ object ShizukuGate {
         null
     }
 
+    /** Why the last [withService] returned null, for the log, the history and the report. */
+    @Volatile var lastFailure: String? = null
+        private set
+
     /**
      * Binds the UserService for one check run and hands it to [block], then unbinds and removes
-     * it. Blocking: call off the main thread. Null when Shizuku is not ready or the bind timed out.
+     * it. Blocking: call off the main thread. Null when Shizuku is not ready or the helper never
+     * answered; [lastFailure] says which. Unbinding waits until the old helper has exited, so a
+     * bind straight after (a rollback's clear) gets a fresh helper instead of losing its answer.
      */
     fun <T> withService(context: Context, block: (IPrivilegedService) -> T): T? {
-        if (status(context) != Status.READY) return null
+        val status = status(context)
+        if (status != Status.READY) return fail("Shizuku is $status")
+        repeat(BIND_TRIES) { attempt ->
+            when (val bound = bindOnce(context, block)) {
+                is Bound.Done -> {
+                    lastFailure = null
+                    return bound.value
+                }
+
+                is Bound.Failed -> return fail(bound.why)
+
+                Bound.TimedOut -> Log.w(TAG, "helper did not answer within ${BIND_TIMEOUT_MS / 1000} s (try ${attempt + 1} of $BIND_TRIES)")
+            }
+        }
+        return fail("the helper did not answer within ${BIND_TIMEOUT_MS / 1000} s, twice")
+    }
+
+    private fun fail(why: String): Nothing? {
+        Log.w(TAG, "no helper: $why")
+        lastFailure = why
+        return null
+    }
+
+    private sealed interface Bound<out T> {
+        data class Done<T>(val value: T) : Bound<T>
+
+        data class Failed(val why: String) : Bound<Nothing>
+
+        data object TimedOut : Bound<Nothing>
+    }
+
+    private fun <T> bindOnce(context: Context, block: (IPrivilegedService) -> T): Bound<T> {
         val latch = CountDownLatch(1)
         var service: IPrivilegedService? = null
+        var binder: IBinder? = null
         val connection =
             object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                    if (binder != null && binder.pingBinder()) service = IPrivilegedService.Stub.asInterface(binder)
+                override fun onServiceConnected(name: ComponentName?, b: IBinder?) {
+                    if (b != null && b.pingBinder()) {
+                        binder = b
+                        service = IPrivilegedService.Stub.asInterface(b)
+                    } else {
+                        Log.w(TAG, "helper connected with a dead binder")
+                    }
                     latch.countDown()
                 }
 
@@ -154,18 +201,28 @@ object ShizukuGate {
                 .version(versionCode)
         return try {
             Shizuku.bindUserService(args, connection)
-            latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            service?.let(block)
+            if (!latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return Bound.TimedOut
+            val svc = service ?: return Bound.Failed("the helper connected but was not usable")
+            Bound.Done(block(svc))
         } catch (e: Exception) {
             Log.w(TAG, "UserService run failed", e)
-            null
+            Bound.Failed("Shizuku refused the helper: ${e.javaClass.simpleName}")
         } finally {
             try {
                 Shizuku.unbindUserService(args, connection, true)
             } catch (e: Exception) {
                 Log.w(TAG, "unbind failed", e)
             }
+            awaitGone(binder)
         }
+    }
+
+    /** Waits (at most 3 s) until the removed helper's binder is dead, then lets Shizuku settle. */
+    private fun awaitGone(binder: IBinder?) {
+        if (binder == null) return
+        val until = System.currentTimeMillis() + GONE_WAIT_MS
+        while (binder.isBinderAlive && System.currentTimeMillis() < until) Thread.sleep(GONE_POLL_MS)
+        if (binder.isBinderAlive) Log.w(TAG, "helper still alive ${GONE_WAIT_MS / 1000} s after removal") else Thread.sleep(SETTLE_MS)
     }
 }
 

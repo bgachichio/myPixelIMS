@@ -77,6 +77,16 @@ object Store {
     /** A restart clears every in-memory override, so every owed clear is paid. */
     fun clearAllOwed() = prefs.edit().remove(KEY_OWED).commit()
 
+    /** The helper's last problem in its own words, with the time, for Health's report. */
+    var lastHelperProblem: String?
+        get() = prefs.getString(KEY_HELPER_PROBLEM, null)
+        set(v) {
+            prefs.edit().putString(
+                KEY_HELPER_PROBLEM,
+                v?.let { "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())}: ${ApplyEvent.clean(it)}" }
+            ).apply()
+        }
+
     // ---- Own-write quiet window: ignore our own CARRIER_CONFIG_CHANGED for 30 s ---------------
 
     fun markOwnWrite() = prefs.edit().putLong(KEY_OWN_WRITE, SystemClock.elapsedRealtime()).apply()
@@ -153,6 +163,7 @@ object Store {
 
     private const val KEY_CHECKED = "checked."
     private const val KEY_OWED = "owed"
+    private const val KEY_HELPER_PROBLEM = "helper_problem"
     private const val KEY_OWN_WRITE = "own_write"
     private const val KEY_GUARD = "guard."
     private const val KEY_DAILY = "daily."

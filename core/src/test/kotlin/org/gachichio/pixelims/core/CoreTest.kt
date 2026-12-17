@@ -188,4 +188,13 @@ class RecordsTest {
         val e = ApplyEvent(1, 2, "rolled back", "USSD_FAILED")
         assertEquals(e, ApplyEvent.decode(e.encode()))
     }
+
+    @Test fun eventDetailRoundTripOneLine() {
+        val e = ApplyEvent(1, 2, "rolled back", "BROKER_FAILED", "broker: subscription\tnot\nactive")
+        val back = ApplyEvent.decode(e.encode())!!
+        assertEquals("broker: subscription not active", back.detail)
+        assertEquals("BROKER_FAILED", back.reason)
+        assertEquals(ApplyEvent.DETAIL_MAX, ApplyEvent.clean("x".repeat(500)).length)
+        assertEquals(null, ApplyEvent.decode("1\t2\t3"))
+    }
 }
