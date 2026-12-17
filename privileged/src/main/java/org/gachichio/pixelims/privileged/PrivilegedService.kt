@@ -35,7 +35,7 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
 
     override fun startBroker(args: Bundle, watcher: IBinder?): String? {
         val map = args.keySet().associateWith { args.getString(it) }
-        val request = BrokerContract.parse(map) ?: return "bad arguments"
+        val request = BrokerContract.parse(map) ?: return BrokerInstrumentation.ERR_BAD_ARGS
         if (!isActive(request.subId)) return "subscription not active"
         return try {
             val am = IActivityManager.Stub.asInterface(ServiceManager.getService(Context.ACTIVITY_SERVICE))
