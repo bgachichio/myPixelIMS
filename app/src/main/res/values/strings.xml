@@ -178,6 +178,10 @@
     <string name="st_light">Light</string>
     <string name="st_dark">Dark</string>
     <string name="st_text">Text size</string>
+    <string name="st_text_s">Smaller text</string>
+    <string name="st_text_m">Default text</string>
+    <string name="st_text_l">Larger text</string>
+    <string name="st_text_xl">Largest text</string>
     <string name="st_behaviour">Behaviour</string>
     <string name="st_reapply_h">After a restart, turn the same settings back on when Shizuku starts, and check them again</string>
     <string name="st_about">About</string>
@@ -191,6 +195,7 @@
     <string name="sp_bitcoin">Bitcoin</string>
     <string name="sp_copy">Copy</string>
     <string name="sp_wallet">Open wallet</string>
+    <string name="sp_no_wallet">No wallet app found. Address copied.</string>
     <string name="ch_run">Checks in progress</string>
     <string name="ch_alert">Undone and action needed</string>
     <string name="ch_status">Status</string>

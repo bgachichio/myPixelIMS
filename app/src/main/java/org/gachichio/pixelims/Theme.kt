@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -17,15 +18,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import org.gachichio.pixelims.core.SafetyNet
 
-/** Status colours beyond Material's roles (mock-up v4): amber for "check calls", coral for undone, violet for info. */
+/**
+ * Status colours beyond Material's roles (mock-up v4): amber for "check calls", coral for undone, violet for info.
+ * [teal] is the Checked colour: in light mode a shade deeper than the brand teal, because #007F6E on its
+ * container is 4.07:1 and the tag text needs 4.5:1 (#007666 is 4.59:1).
+ */
 @Immutable
-data class Tones(val amber: Color, val amberC: Color, val coral: Color, val coralC: Color, val violet: Color, val violetC: Color)
+data class Tones(val amber: Color, val amberC: Color, val coral: Color, val coralC: Color, val violet: Color, val violetC: Color, val teal: Color)
 
-private val LightTones = Tones(Color(0xFF7A4F00), Color(0xFFFFE7BF), Color(0xFFB4232A), Color(0xFFFFDAD7), Color(0xFF4F35C9), Color(0xFFE6E0FF))
-private val DarkTones = Tones(Color(0xFFFFC46B), Color(0xFF4A3300), Color(0xFFFF9A93), Color(0xFF5C1418), Color(0xFFB9A8FF), Color(0xFF2E2461))
+private val LightTones =
+    Tones(Color(0xFF7A4F00), Color(0xFFFFE7BF), Color(0xFFB4232A), Color(0xFFFFDAD7), Color(0xFF4F35C9), Color(0xFFE6E0FF), Color(0xFF007666))
+private val DarkTones =
+    Tones(Color(0xFFFFC46B), Color(0xFF4A3300), Color(0xFFFF9A93), Color(0xFF5C1418), Color(0xFFB9A8FF), Color(0xFF2E2461), Color(0xFF52E0C4))
 
 val LocalTones = staticCompositionLocalOf { LightTones }
 
@@ -93,13 +102,28 @@ object Motion {
     const val DEADLINE_S = (SafetyNet.DEADLINE_MS / 1000).toInt()
 }
 
+/**
+ * The in-app text size on top of Android's own. Scales sp before Android converts it, so the phone's
+ * non-linear curve for large font sizes (Android 14+) still applies: a plain Density(d, fontScale)
+ * would drop that curve and grow headlines linearly, up to 2.5 times at the largest settings.
+ */
+private class ScaledDensity(private val base: Density, private val scale: Float) : Density {
+    override val density: Float get() = base.density
+    override val fontScale: Float get() = base.fontScale * scale
+
+    override fun TextUnit.toDp(): Dp = with(base) { (this@toDp * scale).toDp() }
+
+    override fun Dp.toSp(): TextUnit = with(base) { (this@toSp / scale).toSp() }
+}
+
 @Composable
 fun PimsTheme(theme: Int, fontScale: Float, content: @Composable () -> Unit) {
     val dark = theme == 2 || (theme == 0 && isSystemInDarkTheme())
-    val density = LocalDensity.current
+    val base = LocalDensity.current
+    val density = remember(base, fontScale) { if (fontScale == 1f) base else ScaledDensity(base, fontScale) }
     CompositionLocalProvider(
         LocalTones provides if (dark) DarkTones else LightTones,
-        LocalDensity provides Density(density.density, density.fontScale * fontScale)
+        LocalDensity provides density
     ) {
         MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, content = content)
     }

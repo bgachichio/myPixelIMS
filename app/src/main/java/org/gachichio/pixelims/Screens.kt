@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.telephony.CarrierConfigManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,14 +30,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,10 +70,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,10 +87,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -91,8 +102,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.gachichio.pixelims.core.Allowlist
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.BrokerContract
@@ -185,6 +198,9 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
     ) {
         AnimatedContent(
             targetState = key,
+            // Both screens are part-faded mid-change; this keeps the window colour (the phone's
+            // theme, not the in-app one) from showing through when the two differ.
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             transitionSpec = {
                 // Deeper screens come in from the right; going back, the shallower one from the left.
                 val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
@@ -221,6 +237,20 @@ private class Held {
     var undone: ApplyEvent? = null
 }
 
+/**
+ * A bottom sheet is its own window, so the activity's filterTouchesWhenObscured does not reach it.
+ * This sets it on the sheet's window too: an overlay app cannot steer a tap onto Apply (M7 row 8, T28).
+ */
+@Composable
+private fun FilterObscuredTouches() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.filterTouchesWhenObscured = true
+        view.rootView.filterTouchesWhenObscured = true
+        onDispose { }
+    }
+}
+
 private fun depth(key: Any): Int = when (key) {
     Route.Setup, Route.Home -> 0
     "run", "undone" -> 2
@@ -240,7 +270,13 @@ private fun Page(
     bottom: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // Top for the status bar; sides for the camera cut-out and a side navigation bar in landscape.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+    ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
                 onBack != null -> IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.a_back)) }
@@ -292,7 +328,7 @@ private fun statusColours(s: SimStatus): Pair<Color, Color> {
     val t = LocalTones.current
     val c = MaterialTheme.colorScheme
     return when (s) {
-        SimStatus.CHECKED -> c.primary to c.primaryContainer
+        SimStatus.CHECKED -> t.teal to c.primaryContainer
         SimStatus.ACTIVE, SimStatus.APPLYING, SimStatus.WAITING -> t.amber to t.amberC
         SimStatus.ROLLED_BACK, SimStatus.OWED -> t.coral to t.coralC
         SimStatus.STOCK -> c.onSurfaceVariant to c.surfaceContainerHighest
@@ -300,8 +336,13 @@ private fun statusColours(s: SimStatus): Pair<Color, Color> {
 }
 
 @Composable
-private fun Body(text: String, modifier: Modifier = Modifier) =
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+private fun Body(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) = Text(
+    text,
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textAlign = align,
+    modifier = modifier
+)
 
 @Composable
 private fun Title(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
@@ -492,7 +533,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                             else -> R.string.home_off_h
                         }
                     ),
-                    Modifier.padding(top = 4.dp)
+                    Modifier.padding(top = 4.dp),
+                    TextAlign.Center
                 )
             }
             blocked?.let { b ->
@@ -590,9 +632,12 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
     val sim = Model.sims.firstOrNull { it.info.subId == request.subId }?.info ?: return onDismiss()
     val selection = BrokerContract.selection(request)
     val keys = BrokerContract.keysToWrite(request)
-    val live = remember(request) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
+    val live by produceState<PersistableBundle?>(null, request) {
+        value = withContext(Dispatchers.IO) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
+    }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        FilterObscuredTouches()
         Column(
             Modifier.padding(horizontal = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -680,7 +725,7 @@ private fun ApplyingScreen(run: RunState) {
                             reportFailed(ctx, run.subId)
                         },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text(stringResource(R.string.a_failed), maxLines = 1) }
+                    ) { Text(stringResource(R.string.a_failed), textAlign = TextAlign.Center) }
                     TextButton(onClick = { Model.clearRun() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.a_later)) }
                 }
             }
@@ -729,7 +774,8 @@ private fun ApplyingScreen(run: RunState) {
                     passed -> stringResource(R.string.ap_your_turn_h)
                     failed -> stringResource(R.string.ap_undoing_h)
                     else -> pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S)
-                }
+                },
+                align = TextAlign.Center
             )
         }
         Step(1, stringResource(R.string.ap_1), stringResource(R.string.ap_1_h), run.write)
@@ -799,6 +845,7 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
 private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        FilterObscuredTouches()
         Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.ap_your_turn), style = MaterialTheme.typography.headlineSmall)
             Body(stringResource(R.string.ap_your_turn_h))
@@ -836,9 +883,15 @@ private fun UndoneScreen(subId: Int, reason: String) {
     }) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Ring(1f, tones.coral, pulse = false) { Icon(painterResource(R.drawable.ic_back), null, tint = tones.coral, modifier = Modifier.size(44.dp)) }
+            Spacer(Modifier.padding(top = 12.dp))
             Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
-            Text(stringResource(R.string.u_title), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 10.dp))
-            Body(stringResource(R.string.u_sub))
+            Text(
+                stringResource(R.string.u_title),
+                style = MaterialTheme.typography.headlineLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+            Body(stringResource(R.string.u_sub), Modifier.padding(top = 4.dp), TextAlign.Center)
         }
         Card {
             Title(stringResource(R.string.u_why))
@@ -1012,15 +1065,17 @@ private fun HealthScreen(back: () -> Unit) {
 
         Section(stringResource(R.string.he_not_tested))
         sims.forEach { s ->
-            val cfg =
-                remember(s.info.subId, events) {
-                    Phone.liveConfig(
-                        ctx,
-                        s.info.subId,
-                        CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL,
-                        CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
-                    )
-                }
+            val cfg by produceState<PersistableBundle?>(null, s.info.subId, events) {
+                value =
+                    withContext(Dispatchers.IO) {
+                        Phone.liveConfig(
+                            ctx,
+                            s.info.subId,
+                            CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL,
+                            CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
+                        )
+                    }
+            }
             val imsFirst = cfg?.getBoolean(CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL)
             val smsIms = cfg?.getBoolean(CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL)
             HealthRow(
@@ -1126,12 +1181,20 @@ private fun SettingsScreen(back: () -> Unit) {
             }
             Title(stringResource(R.string.st_text))
             val scales = listOf(0.9375f, 1f, 1.125f, 1.25f)
+            val names = listOf(R.string.st_text_s, R.string.st_text_m, R.string.st_text_l, R.string.st_text_xl)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 scales.forEachIndexed { i, f ->
-                    SegmentedButton(selected = UiPrefs.fontScale == f, onClick = {
-                        Store.fontScale = f
-                        UiPrefs.fontScale = f
-                    }, shape = SegmentedButtonDefaults.itemShape(i, scales.size)) { Text("A", fontSize = (12 + i * 3).sp) }
+                    // The sample "A" is visual only; TalkBack reads the size's name.
+                    val name = stringResource(names[i])
+                    SegmentedButton(
+                        selected = UiPrefs.fontScale == f,
+                        onClick = {
+                            Store.fontScale = f
+                            UiPrefs.fontScale = f
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(i, scales.size),
+                        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = name }
+                    ) { Text("A", fontSize = (12 + i * 3).sp, modifier = Modifier.clearAndSetSemantics {}) }
                 }
             }
         }
@@ -1155,7 +1218,8 @@ private fun SettingsScreen(back: () -> Unit) {
         Card {
             Body(stringResource(R.string.st_version, BuildConfig.VERSION_NAME))
             Body(stringResource(R.string.st_fingerprint))
-            Text(ownFingerprint(ctx), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            val fingerprint by produceState("", ctx) { value = withContext(Dispatchers.IO) { ownFingerprint(ctx) } }
+            Text(fingerprint, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Body(stringResource(R.string.st_credit))
             TextButton(onClick = { openUrl(ctx, REPO_URL) }) { Text(stringResource(R.string.nav_github)) }
         }
@@ -1175,21 +1239,33 @@ private fun SupportScreen(back: () -> Unit) {
         Card {
             Title(stringResource(R.string.sp_lightning))
             Text(LIGHTNING, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { copy(ctx, "Lightning", LIGHTNING) }) { Text(stringResource(R.string.sp_copy), maxLines = 1) }
-                OutlinedButton(onClick = { openUrl(ctx, "lightning:$LIGHTNING") }) { Text(stringResource(R.string.sp_wallet), maxLines = 1) }
-            }
+            CopyOrOpen("Lightning", LIGHTNING, "lightning:$LIGHTNING")
         }
         Card {
             Title(stringResource(R.string.sp_bitcoin))
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                 Text(BITCOIN, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { copy(ctx, "Bitcoin", BITCOIN) }) { Text(stringResource(R.string.sp_copy), maxLines = 1) }
-                OutlinedButton(onClick = { openUrl(ctx, "bitcoin:$BITCOIN") }) { Text(stringResource(R.string.sp_wallet), maxLines = 1) }
-            }
+            CopyOrOpen("Bitcoin", BITCOIN, "bitcoin:$BITCOIN")
         }
         SignOff()
+    }
+}
+
+/** Copy, or open a wallet app; with no wallet installed it copies instead of crashing. */
+@Composable
+private fun CopyOrOpen(label: String, address: String, uri: String) {
+    val ctx = LocalContext.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Android 13+ confirms a copy itself, so no toast here.
+        FilledTonalButton(onClick = { copy(ctx, label, address) }, modifier = Modifier.weight(1f)) {
+            Text(stringResource(R.string.sp_copy), textAlign = TextAlign.Center)
+        }
+        OutlinedButton(onClick = {
+            if (!openUrl(ctx, uri)) {
+                copy(ctx, label, address)
+                toast(ctx, R.string.sp_no_wallet)
+            }
+        }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.sp_wallet), textAlign = TextAlign.Center) }
     }
 }
