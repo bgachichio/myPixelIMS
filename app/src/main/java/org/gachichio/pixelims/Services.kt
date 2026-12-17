@@ -99,14 +99,19 @@ class VerifyService : Service() {
  * nothing when every stored set is already live, so a cold start never flashes a notice.
  */
 class ReapplyJob : JobService() {
+    /** Set by onStopJob. Read only by this job's own run, so a run Brian started is never cut short. */
+    @Volatile private var stopped = false
+
     override fun onStartJob(params: JobParameters): Boolean {
+        stopped = false
         Engine.submit {
-            if (!Engine.needsReapply(this)) {
+            // A job stopped while it queued behind another run does nothing.
+            if (stopped || !Engine.needsReapply(this)) {
                 jobFinished(params, false)
                 return@submit
             }
             Notifier.tapToRestore(this)
-            val done = Engine.reapplyAll(this, waitForShizuku = false)
+            val done = Engine.reapplyAll(this, waitForShizuku = false) { stopped }
             if (done && Store.allStored().all { s -> Phone.overridesLive(this, s) }) Notifier.cancelTapToRestore(this)
             jobFinished(params, false)
         }
@@ -115,7 +120,7 @@ class ReapplyJob : JobService() {
 
     /** Stopped before a verdict: the running check aborts into its rollback, and the notice stays. */
     override fun onStopJob(params: JobParameters): Boolean {
-        Engine.abort = true
+        stopped = true
         return false
     }
 

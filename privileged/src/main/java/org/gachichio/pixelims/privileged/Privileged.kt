@@ -63,23 +63,49 @@ object ShizukuGate {
                 false
             }
         if (!installed) return Status.NOT_INSTALLED
-        if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return Status.NOT_RUNNING
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return Status.NO_PERMISSION
+        // Shizuku rethrows a dead binder as a RuntimeException; a server that dies mid-check is "not running".
+        val granted =
+            try {
+                if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return Status.NOT_RUNNING
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Shizuku died during the status check", e)
+                return Status.NOT_RUNNING
+            }
+        if (!granted) return Status.NO_PERMISSION
         if (SHIZUKU_CERT_SHA256.isNotEmpty() && normalise(certificateSha256(context)) != normalise(SHIZUKU_CERT_SHA256)) return Status.CERT_MISMATCH
         return Status.READY
     }
 
-    fun requestPermission(onResult: (Boolean) -> Unit) {
-        val listener =
-            object : Shizuku.OnRequestPermissionResultListener {
-                override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
-                    if (requestCode != REQUEST_CODE) return
-                    Shizuku.removeRequestPermissionResultListener(this)
-                    onResult(grantResult == PackageManager.PERMISSION_GRANTED)
+    @Volatile private var pending: Shizuku.OnRequestPermissionResultListener? = null
+
+    /**
+     * Shows Shizuku's own dialog. False when no dialog can show: Shizuku is not running, or the
+     * user chose "Deny" with "don't ask again", which only Shizuku's app can undo. The caller then
+     * opens Shizuku. One listener at a time, so repeated taps never stack callbacks.
+     */
+    fun requestPermission(onResult: (Boolean) -> Unit): Boolean = try {
+        if (!Shizuku.pingBinder() || Shizuku.shouldShowRequestPermissionRationale()) {
+            false
+        } else {
+            pending?.let { Shizuku.removeRequestPermissionResultListener(it) }
+            val listener =
+                object : Shizuku.OnRequestPermissionResultListener {
+                    override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
+                        if (requestCode != REQUEST_CODE) return
+                        Shizuku.removeRequestPermissionResultListener(this)
+                        if (pending === this) pending = null
+                        onResult(grantResult == PackageManager.PERMISSION_GRANTED)
+                    }
                 }
-            }
-        Shizuku.addRequestPermissionResultListener(listener)
-        Shizuku.requestPermission(REQUEST_CODE)
+            pending = listener
+            Shizuku.addRequestPermissionResultListener(listener)
+            Shizuku.requestPermission(REQUEST_CODE)
+            true
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "permission request failed", e)
+        false
     }
 
     /** Calls [onChange] whenever Shizuku starts or stops, so the UI and the re-applier can react. */

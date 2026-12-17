@@ -2,7 +2,7 @@
 
 # myPixelIMS
 
-Turns on 4G calling (VoLTE), video calls and 5G for a Google Pixel in Kenya, without root, and keeps `*144#` and M-PESA working. Every change is checked within 90 seconds and undone automatically if the checks fail. A restart always undoes every change.
+Turns on 4G calling (VoLTE), video calls and 5G for a Google Pixel in Kenya, without root, and keeps `*144#` and M-PESA working. Every change is checked within 90 seconds and undone automatically if the checks fail. Changes live in memory only, so a restart clears them; with "Re-apply after restart" on (the default), they come back once Shizuku is running and are checked again. Undo, or that switch off, makes the restart final.
 
 Built for the Pixel 9 Pro on Android 17. It is a fork of [Pixel IMS](https://github.com/kyujin-cho/pixel-volte-patch) by Kyujin Cho, cut down and hardened. Thank you, Kyujin.
 
@@ -20,7 +20,7 @@ Built for the Pixel 9 Pro on Android 17. It is a fork of [Pixel IMS](https://git
 
 ## Install (once a signed release exists)
 
-You need [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) from Google Play.
+You need [Shizuku](https://github.com/RikkaApps/Shizuku/releases/latest) 13.6.0 or later, from RikkaApps on GitHub. The Google Play listing has lagged behind; 13.6.0 adds Android 16 QPR1 support and starting itself without root on a trusted Wi-Fi network, so a restart at home needs no tap.
 
 1. Download `myPixelIMS-vX.Y.Z.apk` and its `.sha256` from **Releases**.
 2. Check the file: `sha256sum -c myPixelIMS-vX.Y.Z.apk.sha256`.

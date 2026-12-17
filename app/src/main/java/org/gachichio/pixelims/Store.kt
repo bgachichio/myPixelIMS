@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import java.io.File
+import java.io.IOException
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.ReapplyGuard
 import org.gachichio.pixelims.core.StoredApply
@@ -29,13 +31,27 @@ object Store {
 
     fun stored(subId: Int): StoredApply? = file(subId).takeIf { it.exists() }?.readText()?.let(StoredApply::decode)
 
-    fun allStored(): List<StoredApply> = dir.listFiles().orEmpty().mapNotNull { StoredApply.decode(it.readText()) }
+    /** Only the finished records: a half-written `.tmp` left by a crash is never read as a second set. */
+    fun allStored(): List<StoredApply> = dir.listFiles { f -> STORED_NAME.matches(f.name) }.orEmpty().mapNotNull { StoredApply.decode(it.readText()) }
 
     fun saveStored(s: StoredApply) {
-        val tmp = File(dir, "sim-${s.subId}.tmp")
-        tmp.writeText(s.encode())
-        tmp.renameTo(file(s.subId))
+        writeAtomically(file(s.subId), s.encode())
         prefs.edit().remove(KEY_CHECKED + s.subId).apply()
+    }
+
+    /**
+     * Write beside, then rename over: a reader sees the old file or the new one, never half of one.
+     * A failed save is logged, never silent; the change itself stays live and the checks still run.
+     */
+    private fun writeAtomically(target: File, text: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        try {
+            tmp.writeText(text)
+            if (!tmp.renameTo(target)) throw IOException("rename failed")
+        } catch (e: IOException) {
+            tmp.delete()
+            Log.e(TAG, "could not save ${target.name}", e)
+        }
     }
 
     /** Always deleted before a clear, so a rollback can never trigger its own re-apply (S4-7). */
@@ -98,8 +114,7 @@ object Store {
 
     @Synchronized
     fun addEvent(e: ApplyEvent) {
-        val f = File(dir.parentFile, "events")
-        f.writeText((events() + e).takeLast(ApplyEvent.KEEP).joinToString("\n") { it.encode() })
+        writeAtomically(File(dir.parentFile, "events"), (events() + e).takeLast(ApplyEvent.KEEP).joinToString("\n") { it.encode() })
     }
 
     /** The last rollback Brian has not dismissed yet, for the Undone screen. */
@@ -132,6 +147,9 @@ object Store {
     const val OUTCOME_REAPPLIED = "re-applied"
     const val OUTCOME_UNDONE = "undone"
     const val OUTCOME_DAILY_OK = "daily check passed"
+
+    private const val TAG = "pims.Store"
+    private val STORED_NAME = Regex("sim-\\d+")
 
     private const val KEY_CHECKED = "checked."
     private const val KEY_OWED = "owed"

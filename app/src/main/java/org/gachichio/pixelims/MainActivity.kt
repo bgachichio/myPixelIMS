@@ -159,7 +159,7 @@ fun openAppSettings(context: Context) = context.startActivity(
 
 fun openShizuku(context: Context) {
     val launch = context.packageManager.getLaunchIntentForPackage(ShizukuGate.SHIZUKU_PACKAGE)
-    if (launch != null) context.startActivity(launch) else openUrl(context, SHIZUKU_PLAY)
+    if (launch != null) context.startActivity(launch) else openUrl(context, SHIZUKU_GET)
 }
 
 /** SHA-256 of this install's own signing certificate, shown in About "for updates" (M7 row 7). */
@@ -172,7 +172,9 @@ fun ownFingerprint(context: Context): String = context.packageManager
     ?.let { MessageDigest.getInstance("SHA-256").digest(it).joinToString(":") { b -> "%02X".format(b) } }
     .orEmpty()
 
-const val SHIZUKU_PLAY = "https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api"
+// GitHub, not Play: the Play listing has lagged behind 13.6.0 (May 2025), the release that adds Android 16
+// QPR1 support and starting without root on a trusted Wi-Fi network, which setup step 2 relies on.
+const val SHIZUKU_GET = "https://github.com/RikkaApps/Shizuku/releases/latest"
 const val REPO_URL = "https://github.com/bgachichio/myPixelIMS"
 const val AUTHOR_URL = "https://x.com/b_gachichio"
 const val PAYSTACK_URL = "https://paystack.shop/pay/gachichio"

@@ -12,6 +12,7 @@ import org.gachichio.pixelims.core.SafetyNet.Ims
 import org.gachichio.pixelims.core.SafetyNet.Reason
 import org.gachichio.pixelims.core.SafetyNet.Verdict
 import org.gachichio.pixelims.core.StoredApply
+import org.gachichio.pixelims.privileged.BrokerInstrumentation
 import org.gachichio.pixelims.privileged.BrokerRunner
 import org.gachichio.pixelims.privileged.IPrivilegedService
 import org.gachichio.pixelims.privileged.ShizukuGate
@@ -32,9 +33,6 @@ object Engine {
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "pims-engine") }
 
-    /** Set by a job's onStopJob: the current run stops checking and goes to rollback (F5-2). */
-    @Volatile var abort = false
-
     fun submit(task: () -> Unit) = worker.execute {
         try {
             task()
@@ -45,8 +43,13 @@ object Engine {
 
     enum class Trigger { USER, REAPPLY }
 
-    /** Applies [request] to one SIM and verifies it. Returns the verdict (null: nothing was written). */
-    fun apply(context: Context, request: BrokerRequest, trigger: Trigger): Verdict? {
+    /**
+     * Applies [request] to one SIM and verifies it. Returns the verdict (null: nothing was written).
+     * [stopped] turns true when the job that started this run is stopped: the run stops checking and
+     * goes to rollback (F5-2). It belongs to that run alone, so a stopped job never cuts short a run
+     * the user started.
+     */
+    fun apply(context: Context, request: BrokerRequest, trigger: Trigger, stopped: () -> Boolean = { false }): Verdict? {
         val sim = Phone.sim(context, request.subId)
         // Without calling access the balance check cannot run, so the write would always roll back.
         if (sim == null || (sim.checkCode != null && !Phone.canCall(context))) {
@@ -54,7 +57,6 @@ object Engine {
             Model.refresh(context)
             return null
         }
-        abort = false
         Model.startRun(sim.subId)
         Model.refresh(context)
         val t0 = SystemClock.elapsedRealtime()
@@ -71,17 +73,18 @@ object Engine {
                     if (BrokerRunner.isRouteClosed(error)) Model.markRouteClosed(true)
                     Model.updateRun { it.copy(write = StepState.FAILED, note = error) }
                     // The broker clears before it writes, so a late failure may have cleared a previous apply.
-                    return@withService if (BrokerRunner.isCallBlocked(error) || error == "bad arguments") null else Verdict.Fail(Reason.BROKER_FAILED)
+                    val nothingWritten = BrokerRunner.isCallBlocked(error) || error == BrokerInstrumentation.ERR_BAD_ARGS
+                    return@withService if (nothingWritten) null else Verdict.Fail(Reason.BROKER_FAILED)
                 }
                 wrote = true
                 Model.markRouteClosed(false)
                 Store.saveStored(StoredApply(sim.subId, sim.carrierId, sim.mccMnc, request, System.currentTimeMillis()))
                 Model.updateRun { it.copy(write = StepState.PASSED, register = StepState.RUNNING) }
 
-                val ims = pollIms(svc, sim.subId, t0)
+                val ims = pollIms(svc, sim.subId, t0, stopped)
                 Model.updateRun { it.copy(register = if (ims == Ims.REGISTERED) StepState.PASSED else StepState.FAILED) }
                 val ussd: Boolean? =
-                    if (ims != Ims.REGISTERED || abort) {
+                    if (ims != Ims.REGISTERED || stopped()) {
                         null
                     } else {
                         val code = sim.checkCode
@@ -95,7 +98,7 @@ object Engine {
                             answered
                         }
                     }
-                val v = if (abort) Verdict.Fail(Reason.DEADLINE) else SafetyNet.verdict(ims, ussd, elapsed())
+                val v = if (stopped()) Verdict.Fail(Reason.DEADLINE) else SafetyNet.verdict(ims, ussd, elapsed())
                 if (v == Verdict.Pass && trigger == Trigger.REAPPLY) svc.debugOff()
                 v
             }
@@ -139,9 +142,9 @@ object Engine {
     }
 
     /** Polls IMS registration by subId every 5 s, up to 60 s, never past the deadline. */
-    private fun pollIms(svc: IPrivilegedService, subId: Int, t0: Long): Ims {
+    private fun pollIms(svc: IPrivilegedService, subId: Int, t0: Long, stopped: () -> Boolean): Ims {
         var last = Ims.UNKNOWN
-        while (!abort) {
+        while (!stopped()) {
             val elapsed = SystemClock.elapsedRealtime() - t0
             last =
                 when (svc.readImsState(subId)) {
@@ -234,7 +237,7 @@ object Engine {
      * Re-applies every stored set the phone lost (reboot, phone-process restart), at most 3 times
      * per boot per SIM. Returns true when nothing is left to do.
      */
-    fun reapplyAll(context: Context, waitForShizuku: Boolean): Boolean {
+    fun reapplyAll(context: Context, waitForShizuku: Boolean, stopped: () -> Boolean = { false }): Boolean {
         if (!Store.reapply) return true
         if (waitForShizuku) {
             val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
@@ -258,7 +261,8 @@ object Engine {
                 continue
             }
             Store.saveGuard(sim.subId, ReapplyGuard.next(guard, boot, now))
-            if (apply(context, stored.request, Trigger.REAPPLY) == null) allDone = false
+            if (stopped()) return false
+            if (apply(context, stored.request, Trigger.REAPPLY, stopped) == null) allDone = false
         }
         Model.refresh(context)
         return allDone
