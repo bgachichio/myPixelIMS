@@ -45,7 +45,7 @@
     <string name="home_off">Calls on 3G/2G</string>
     <string name="home_off_h">No HD voice; data pauses during calls.</string>
     <string name="home_owed">Not undone yet</string>
-    <string name="home_owed_h">Shizuku stopped before the change could be cleared. Restart the phone to undo it now.</string>
+    <string name="home_owed_h">The last change could not be cleared. Restart the phone to undo it now.</string>
     <string name="home_waiting">Waiting to turn back on</string>
     <string name="home_waiting_h">The phone lost the change (a restart or a network reset). Calls use 3G/2G until it is back.</string>
     <string name="home_apply">Apply the %1$s preset</string>
@@ -212,7 +212,7 @@
     <string name="n_undone_title">HD calls undone</string>
     <string name="n_undone_text">%1$s is back to stock: %2$s.</string>
     <string name="n_owed_title">Restart the phone to undo</string>
-    <string name="n_owed_text">Shizuku stopped before the change could be cleared. A restart undoes it; until then calls may fail.</string>
+    <string name="n_owed_text">The last change could not be cleared. A restart undoes it; until then calls may fail.</string>
     <plurals name="r_title">
         <item quantity="one">%1$d setting for %2$s</item>
         <item quantity="other">%1$d settings for %2$s</item>
