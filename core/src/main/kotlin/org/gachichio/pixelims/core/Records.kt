@@ -40,16 +40,20 @@ data class StoredApply(val subId: Int, val carrierId: Int, val mccMnc: String, v
 }
 
 /** One line of the last-50 history: outcome and reason only, never a USSD reply (M5). */
-data class ApplyEvent(val atMs: Long, val subId: Int, val outcome: String, val reason: String) {
-    fun encode(): String = "$atMs\t$subId\t$outcome\t$reason"
+data class ApplyEvent(val atMs: Long, val subId: Int, val outcome: String, val reason: String, val detail: String = "") {
+    /** Four fields, or five when there is a detail (the helper's own words, one line). */
+    fun encode(): String = "$atMs\t$subId\t$outcome\t$reason" + if (detail.isEmpty()) "" else "\t${clean(detail)}"
 
     companion object {
         const val KEEP = 50
+        const val DETAIL_MAX = 200
+
+        fun clean(text: String): String = text.replace(Regex("[\\t\\r\\n]+"), " ").trim().take(DETAIL_MAX)
 
         fun decode(line: String): ApplyEvent? {
             val p = line.split("\t")
-            if (p.size != 4) return null
-            return ApplyEvent(p[0].toLongOrNull() ?: return null, p[1].toIntOrNull() ?: return null, p[2], p[3])
+            if (p.size != 4 && p.size != 5) return null
+            return ApplyEvent(p[0].toLongOrNull() ?: return null, p[1].toIntOrNull() ?: return null, p[2], p[3], p.getOrElse(4) { "" })
         }
     }
 }

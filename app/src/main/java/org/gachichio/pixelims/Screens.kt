@@ -1208,9 +1208,11 @@ private fun report(ctx: Context): String {
             b.appendLine("  $k = ${show(live?.get(k))}")
         }
     }
-    b.appendLine("History (outcome, reason):")
+    Store.lastHelperProblem?.let { b.appendLine("Last helper problem: $it") }
+    b.appendLine("History (outcome, reason, detail):")
     Model.events.takeLast(20).forEach {
-        b.appendLine("  ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))} sub ${it.subId}: ${it.outcome}, ${it.reason}")
+        val detail = if (it.detail.isEmpty()) "" else ", ${it.detail}"
+        b.appendLine("  ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))} sub ${it.subId}: ${it.outcome}, ${it.reason}$detail")
     }
     return Masker.mask(b.toString())
 }

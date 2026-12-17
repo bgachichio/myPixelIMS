@@ -64,12 +64,16 @@ object Engine {
         fun elapsed() = SystemClock.elapsedRealtime() - t0
 
         var wrote = false
+        var detail = ""
+        Log.i(TAG, "apply start: subId ${sim.subId}, ${request.javaClass.simpleName}, trigger $trigger")
         val verdict: Verdict? =
             ShizukuGate.withService(context) { svc ->
                 Store.markOwnWrite()
                 val error = BrokerRunner.run(svc, request)
                 if (error != null) {
                     Log.w(TAG, "broker refused: $error")
+                    detail = "broker: $error"
+                    Store.lastHelperProblem = detail
                     if (BrokerRunner.isRouteClosed(error)) Model.markRouteClosed(true)
                     Model.updateRun { it.copy(write = StepState.FAILED, note = error) }
                     // The broker clears before it writes, so a late failure may have cleared a previous apply.
@@ -103,7 +107,14 @@ object Engine {
                 v
             }
 
+        if (verdict == null) {
+            val why = ShizukuGate.lastFailure ?: detail.ifEmpty { "no verdict" }
+            Log.w(TAG, "apply ended without a verdict (wrote=$wrote): $why")
+            if (ShizukuGate.lastFailure != null) Store.lastHelperProblem = why
+            if (detail.isEmpty()) detail = why
+        }
         val outcome = verdict ?: if (wrote) Verdict.Fail(Reason.COULD_NOT_VERIFY) else null
+        Log.i(TAG, "apply outcome: $outcome after ${elapsed()} ms")
         when (outcome) {
             null -> {
                 Notifier.cancelRun(context)
@@ -132,7 +143,7 @@ object Engine {
 
             is Verdict.Fail -> {
                 Model.updateRun { it.copy(finished = outcome) }
-                rollback(context, sim.subId, outcome.reason)
+                rollback(context, sim.subId, outcome.reason, detail)
                 // The Undone screen takes over and says why (mock-up screen 6).
                 Model.clearRun()
             }
@@ -163,11 +174,13 @@ object Engine {
      * broker. A call blocks the clear; the run waits for hang-up (no wake lock) and clears within
      * 15 s of it (F5-4). With Shizuku gone the marker stays and Brian is told how to undo by hand.
      */
-    fun rollback(context: Context, subId: Int, reason: Reason) {
+    fun rollback(context: Context, subId: Int, reason: Reason, detail: String = "") {
+        Log.w(TAG, "rollback subId $subId: $reason ${detail.ifEmpty { "" }}".trim())
         Store.markOwed(subId)
         Store.deleteStored(subId)
-        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name))
+        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name, detail))
         if (clear(context, subId)) {
+            Log.i(TAG, "rollback subId $subId: cleared")
             Store.clearOwed(subId)
             Notifier.rolledBack(context, subId, reason)
         } else {
@@ -196,7 +209,9 @@ object Engine {
             val error = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) ?: OK }
             when {
                 error == null -> {
-                    Log.e(TAG, "clear owed: Shizuku not available")
+                    val why = ShizukuGate.lastFailure ?: "Shizuku not available"
+                    Log.e(TAG, "clear owed: $why")
+                    Store.lastHelperProblem = "clear: $why"
                     return false
                 }
 
@@ -214,6 +229,7 @@ object Engine {
 
                 else -> {
                     Log.e(TAG, "clear failed: $error")
+                    Store.lastHelperProblem = "clear: $error"
                     return false
                 }
             }
