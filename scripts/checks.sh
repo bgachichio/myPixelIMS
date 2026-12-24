@@ -9,6 +9,8 @@ ok() { echo "ok   $1"; }
 
 src_app=app/src/main
 src_priv=privileged/src/main
+# A missing folder would make every grep below find nothing and pass.
+for d in "$src_app" "$src_priv" core/src; do [ -d "$d" ] || { echo "FAIL missing $d"; exit 1; }; done
 
 # T25: only :privileged references rikka.shizuku or HiddenApiBypass.
 if grep -rlE 'rikka\.shizuku|HiddenApiBypass' "$src_app" core/src | grep -q .; then
@@ -20,26 +22,31 @@ if grep -rn 'startDelegateShellPermissionIdentity' app privileged core hidden-ap
   bad "T25 startDelegateShellPermissionIdentity present"
 else ok "T25 no startDelegateShellPermissionIdentity"; fi
 
-# T25: the broker adopts exactly the 2 named permissions.
-adopt=$(grep -h 'adoptShellPermissionIdentity(' -r "$src_priv" | head -1)
-if [[ "$adopt" == *MODIFY_PHONE_STATE*READ_PRIVILEGED_PHONE_STATE* ]] && [ "$(echo "$adopt" | grep -o ',' | wc -l)" -eq 1 ]; then
+# T25: the broker adopts exactly the 2 named permissions, in exactly one place.
+adopt=$(grep -rh 'adoptShellPermissionIdentity(' "$src_priv" || true)
+read_priv=$(grep -rhoE 'READ_PRIVILEGED_PHONE_STATE = "[^"]*"' "$src_priv" || true)
+if [ "$(echo "$adopt" | grep -c .)" -eq 1 ] && [[ "$adopt" == *MODIFY_PHONE_STATE*READ_PRIVILEGED_PHONE_STATE* ]] \
+  && [ "$(echo "$adopt" | grep -o ',' | wc -l)" -eq 1 ] && [ "$read_priv" = 'READ_PRIVILEGED_PHONE_STATE = "android.permission.READ_PRIVILEGED_PHONE_STATE"' ]; then
   ok "T25 broker adopts exactly 2 permissions"
-else bad "T25 broker adoption is not exactly MODIFY_PHONE_STATE + READ_PRIVILEGED_PHONE_STATE"; fi
+else bad "T25 broker adoption is not exactly one call with MODIFY_PHONE_STATE + READ_PRIVILEGED_PHONE_STATE"; fi
 
 # T25: the UserService AIDL has destroy() plus exactly 3 methods.
 n=$(grep -cE '^\s*[a-zA-Z].*\(.*\)\s*=\s*[0-9]+;' "$src_priv"/aidl/org/gachichio/pixelims/privileged/IPrivilegedService.aidl)
 [ "$n" -eq 4 ] && ok "T25 UserService has destroy + 3 methods" || bad "T25 UserService has $n methods (want 4 incl. destroy)"
-grep -q 'daemon(false)' -r "$src_priv" && ok "T25 UserService daemon(false)" || bad "T25 daemon(false) missing"
+if grep -rqE '\.daemon\(false\)' "$src_priv" && ! grep -rqE '\.daemon\(true\)' "$src_priv"; then
+  ok "T25 UserService daemon(false)"
+else bad "T25 daemon(false) missing in code"; fi
 
 # T38: identifier APIs are banned everywhere.
 if grep -rnE '\b(getImei|getMeid|getSubscriberId|getIccId|getSimSerialNumber|getLine1Number|getDeviceId)\b' app/src privileged/src core/src | grep -q .; then
   bad "T38 identifier API used"
 else ok "T38 no identifier APIs"; fi
 
-# T31: exactly 4 hidden-API exemption prefixes.
-ex=$(grep -oE '"L[a-z/A-Z]+' "$src_priv"/java/org/gachichio/pixelims/privileged/Privileged.kt | sort -u | tr '\n' ' ')
-[ "$ex" = '"Landroid/app/ "Landroid/os/ServiceManager "Landroid/telephony/ "Lcom/android/internal/telephony/ ' ] \
-  && ok "T31 exemptions: $ex" || bad "T31 exemption list changed: $ex"
+# T31: one exemption call anywhere, with exactly these 4 prefixes (a bare "L" would exempt everything).
+calls=$(grep -rhcE '(add|set)HiddenApiExemptions\(' app/src privileged/src core/src | awk '{s+=$1} END {print s+0}')
+ex=$(sed -n '/addHiddenApiExemptions(/,/)/p' "$src_priv"/java/org/gachichio/pixelims/privileged/Privileged.kt | grep -oE '"[^"]*"' | sort -u | tr '\n' ' ')
+want='"Landroid/app/IInstrumentationWatcher" "Landroid/os/ServiceManager" "Landroid/telephony/" "Lcom/android/internal/telephony/" '
+[ "$calls" -eq 1 ] && [ "$ex" = "$want" ] && ok "T31 exemptions: $ex" || bad "T31 exemptions changed ($calls calls): $ex"
 
 # M9: exactly 8 direct runtime library coordinates (the Compose BOM is a platform, junit is test-only).
 libs=$(sed -n '/^\[libraries\]/,/^\[/p' gradle/libs.versions.toml | grep -E '^[a-z]' | grep -vE '^(androidx-compose-bom|junit) ' | wc -l)
@@ -51,6 +58,14 @@ if grep -rhE 'permission\.(INTERNET|SEND_SMS|QUERY_ALL_PACKAGES|ACCESS_NETWORK_S
 else ok "T2 no banned permission in source manifests"; fi
 grep -q 'allowBackup="false"' "$src_app"/AndroidManifest.xml && ok "backup off" || bad "allowBackup is not false"
 
+# T40 and "never persistent": every overrideConfig write passes persistent = false, and the
+# calls that change the setting the user sees are absent.
+inv=$(grep -rh 'override.invoke(' "$src_priv" || true)
+if [ "$(echo "$inv" | grep -c .)" -ge 1 ] && [ "$(echo "$inv" | grep -c .)" -eq "$(echo "$inv" | grep -cE ', false\)$')" ] \
+  && ! grep -rqE 'setVoNrEnabled|setAdvancedCallingSettingEnabled|persistent\s*=\s*true' app/src privileged/src core/src; then
+  ok "T40 overrides never persistent"
+else bad "T40 a persistent override or a user-setting call"; fi
+
 # T3: no sockets or URL connections in our code.
 if grep -rnE 'java\.net\.(Socket|ServerSocket|URL|HttpURLConnection)|DatagramSocket|LocalServerSocket' app/src privileged/src core/src | grep -q .; then
   bad "T3 network or socket API in source"
@@ -58,7 +73,11 @@ else ok "T3 no socket or URL APIs in source"; fi
 
 # Shizuku certificate pin: allowed empty in a build, but the sign script refuses while it is.
 pin=$(grep -oE 'SHIZUKU_CERT_SHA256 = "[^"]*"' "$src_priv"/java/org/gachichio/pixelims/privileged/Privileged.kt)
-[ "$pin" = 'SHIZUKU_CERT_SHA256 = ""' ] && echo "note Shizuku certificate not pinned yet (T0); release signing will refuse" || ok "Shizuku certificate pinned"
+if [ "$pin" = 'SHIZUKU_CERT_SHA256 = ""' ]; then
+  echo "note Shizuku certificate not pinned yet (T0); release signing will refuse"
+elif [[ "$pin" =~ ^SHIZUKU_CERT_SHA256\ =\ \"([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}\"$ ]]; then
+  ok "Shizuku certificate pinned"
+else bad "Shizuku certificate pin is not a SHA-256: $pin"; fi
 
 # APK checks: the merged manifest is what ships.
 if [ $# -ge 1 ]; then

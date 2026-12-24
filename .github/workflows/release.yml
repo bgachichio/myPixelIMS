@@ -31,8 +31,11 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" > /dev/null
       - name: Build and gate
         run: |
-          ./gradlew --no-daemon :core:test :app:assembleRelease
+          ./gradlew --no-daemon :core:test :app:lintRelease :app:assembleRelease
           AAPT2="$ANDROID_HOME/build-tools/36.1.0/aapt2" scripts/checks.sh app/build/outputs/apk/release/app-release-unsigned.apk
+          # A tag without a version bump would ship an update Android refuses, or the old number.
+          name=$("$ANDROID_HOME/build-tools/36.1.0/aapt2" dump badging app/build/outputs/apk/release/app-release-unsigned.apk | grep -oE "versionName='[^']*'")
+          [ "$name" = "versionName='${GITHUB_REF_NAME#v}'" ] || { echo "the APK's $name does not match the tag $GITHUB_REF_NAME"; exit 1; }
           cp app/build/outputs/apk/release/app-release-unsigned.apk "myPixelIMS-${GITHUB_REF_NAME}-unsigned.apk"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

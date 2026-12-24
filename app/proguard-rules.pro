@@ -9,4 +9,6 @@
 -dontwarn android.app.UiAutomationConnection
 -dontwarn android.os.ServiceManager
 -dontwarn com.android.internal.telephony.ITelephony**
--keep class android.app.IInstrumentationWatcher$Stub { *; }
+# The broker's result arrives through our subclass of the watcher stub, called only by the framework.
+# A rule on the stub itself did nothing (it is not part of this APK); this keeps our subclass's methods.
+-keep class * extends android.app.IInstrumentationWatcher$Stub { *; }

@@ -78,7 +78,7 @@ Method: open search first, then STRIDE across each trust boundary in M2 and M7, 
 | R1-4 | No `pull_request_target`; `permissions: read-all` by default; the release workflow runs only on tags, in a protected environment | T30 (workflow lint) | Holds |
 | R1-5 | `gradle/actions/wrapper-validation` in CI; wrapper checksum pinned | T17 | Holds |
 | R1-6 | Fingerprint published in three places: README, the release notes and the myPixelIMS page on gachichio.org (a different system, deployed from the Lenovo); `gh attestation verify` documented | T6 | An attacker must change GitHub and gachichio.org: holds |
-| R1-7 | Exemptions narrowed to the 4 class prefixes used: `Landroid/telephony/`, `Lcom/android/internal/telephony/`, `Landroid/app/IActivityManager`, `Landroid/app/IUiAutomationConnection` | T31 | Holds |
+| R1-7 | Exemptions narrowed to the 4 prefixes the app process uses: `Landroid/app/IInstrumentationWatcher`, `Landroid/os/ServiceManager`, `Landroid/telephony/`, `Lcom/android/internal/telephony/` (until 2026-12-24 the code still exempted all of `Landroid/app/`) | T31 | Holds |
 | R1-8 | App checks the Shizuku package's signing certificate against RikkaApps' published SHA-256 and warns on mismatch | T32 | Holds |
 | R1-9 | Crash-loop breaker: if the subscription drops and returns twice within 2 min of our apply, auto re-apply is turned off for that SIM and Brian is told | T27 | Holds |
 | R1-10 | `filterTouchesWhenObscured` on Apply and Undo | T28 | Holds |

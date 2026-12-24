@@ -4,7 +4,7 @@
 # Refuses, and signs nothing, unless every check passes:
 #   1. the tag is an SSH-signed tag by an allowed signer, on origin/main;
 #   2. every commit since the previous v* tag is signed by an allowed signer;
-#   3. Shizuku's certificate is pinned at that tag;
+#   3. Shizuku's certificate is pinned at that tag, and the gate's build check passed on its commit;
 #   4. the unsigned APK on the draft release carries a provenance attestation from release.yml
 #      for exactly that tag and commit.
 set -euo pipefail
@@ -32,7 +32,8 @@ range=${prev:+$prev..}$tag
 # A commit passes if it is signed by an allowed signer, or if it is a pull request merge that
 # GitHub itself signed (main only accepts signed commits, and GitHub signs squash merges with
 # its web-flow key, which is not in allowed_signers). docs/as-built.md D12.
-for c in $(git rev-list "$range"); do
+commits=$(git rev-list "$range") # an assignment, so a failure stops the script (set -e)
+for c in $commits; do
   git -c gpg.ssh.allowedSignersFile="$ALLOWED" verify-commit "$c" 2> /dev/null && continue
   v=$(gh api "repos/$REPO/commits/$c" -q '[.commit.verification.verified, .commit.verification.reason, .commit.committer.name] | @tsv' 2> /dev/null || true)
   [ "$v" = "$(printf 'true\tvalid\tGitHub')" ] || die "commit $c is neither signed by an allowed signer nor a GitHub-signed merge"
@@ -42,6 +43,11 @@ echo "ok   tag and $(git rev-list --count "$range") commits signed"
 
 pin=$(git show "$tag:privileged/src/main/java/org/gachichio/pixelims/privileged/Privileged.kt" | grep -oE 'SHIZUKU_CERT_SHA256 = "[^"]*"')
 [ "$pin" != 'SHIZUKU_CERT_SHA256 = ""' ] || die "Shizuku certificate is not pinned at $tag (docs/T0.md)"
+[[ "$pin" =~ ^SHIZUKU_CERT_SHA256\ =\ \"([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}\"$ ]] || die "the Shizuku pin at $tag is not a SHA-256"
+
+# The commit that is signed must be the one the gate passed (a merge can land untested code).
+passed=$(gh api "repos/$REPO/commits/$commit/check-runs?check_name=build" -q '[.check_runs[] | select(.conclusion == "success")] | length')
+[ "${passed:-0}" -ge 1 ] || die "the gate's build check has not passed on ${commit:0:12}"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
