@@ -119,6 +119,9 @@ object Decisions {
     /** Failures that still count before today's check: the stored one only if it is recent. */
     fun dailyFailuresBefore(stored: Int, firstFailedAtMs: Long, nowMs: Long): Int = if (stored > 0 && nowMs - firstFailedAtMs in 0..DAILY_PAIR_MS) stored else 0
 
+    /** Whether the phone restarted since [lastBoot]. An unknown count (0) proves nothing, so owed clears stay owed. */
+    fun restarted(lastBoot: Int, boot: Int): Boolean = lastBoot > 0 && boot > 0 && boot != lastBoot
+
     /** What an owed clear does now. */
     enum class OwedStep { STOP, SKIP, CLEAR }
 
