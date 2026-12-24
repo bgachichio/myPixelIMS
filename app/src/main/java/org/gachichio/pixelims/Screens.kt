@@ -555,8 +555,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                     }
                 }
                 Spacer(Modifier.padding(top = 12.dp))
-                // The owed tag and headline are the same words: say them once.
-                if (sim.status != SimStatus.OWED) Tag(stringResource(Text.status(sim.status)), fg, bg)
+                // The owed and undoing tags and headlines are the same words: say them once.
+                if (sim.status != SimStatus.OWED && sim.status != SimStatus.UNDOING) Tag(stringResource(Text.status(sim.status)), fg, bg)
                 Headline(
                     stringResource(
                         when (sim.status) {
