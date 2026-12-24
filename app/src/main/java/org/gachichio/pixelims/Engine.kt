@@ -10,6 +10,7 @@ import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.BrokerRequest
 import org.gachichio.pixelims.core.Decisions
 import org.gachichio.pixelims.core.Decisions.ReapplyStep
+import org.gachichio.pixelims.core.Outcome
 import org.gachichio.pixelims.core.ReapplyGuard
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.core.SafetyNet.Ims
@@ -79,6 +80,9 @@ object Engine {
         fun elapsed() = SystemClock.elapsedRealtime() - t0
 
         var wrote = false
+        var transientBroker = false
+        var clearAfter = false
+        var unverifiable = false
         var detail = ""
         Log.i(TAG, "apply start: subId ${sim.subId}, ${request.javaClass.simpleName}, trigger $trigger")
         // The 90 s clock runs on while a sleeping CPU stands still, so the check holds a wake lock.
@@ -102,6 +106,7 @@ object Engine {
                         }
                         // The broker clears before it writes, so a late failure may have cleared a previous apply.
                         wrote = true
+                        transientBroker = BrokerRunner.isTransient(error)
                         Model.updateRun { it.copy(write = StepState.FAILED) }
                         return@withService Verdict.Fail(Reason.BROKER_FAILED)
                     }
@@ -125,12 +130,19 @@ object Engine {
                                 null
                             } else {
                                 Model.updateRun { it.copy(ussd = StepState.RUNNING) }
-                                val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed())) ?: false
-                                Model.updateRun { it.copy(ussd = if (answered) StepState.PASSED else StepState.FAILED) }
-                                answered
+                                // Null: the check could not run (no calling access, telephony refused). That proves
+                                // nothing either way, so it is "could not verify", never a pass and never "calls broken".
+                                val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed()))
+                                Model.updateRun { it.copy(ussd = if (answered == true) StepState.PASSED else StepState.FAILED) }
+                                if (answered == null) unverifiable = true
+                                answered ?: false
                             }
                         }
-                    if (stopped()) Verdict.Fail(Reason.STOPPED) else SafetyNet.verdict(ims, ussd, elapsed())
+                    when {
+                        stopped() -> Verdict.Fail(Reason.STOPPED)
+                        unverifiable -> Verdict.Fail(Reason.COULD_NOT_VERIFY)
+                        else -> SafetyNet.verdict(ims, ussd, elapsed())
+                    }
                 }
             }
 
@@ -150,17 +162,18 @@ object Engine {
                     ApplyEvent(
                         System.currentTimeMillis(),
                         sim.subId,
-                        if (trigger == Trigger.USER) Store.OUTCOME_ACTIVE else Store.OUTCOME_REAPPLIED,
+                        if (trigger == Trigger.USER) Outcome.ACTIVE else Outcome.REAPPLIED,
                         "checks passed"
                     )
                 )
                 Store.setDailyFailures(sim.subId, 0)
                 Store.setReapplyFailures(sim.subId, 0)
+                Store.setVerified(sim.subId)
                 DailyCheckJob.schedule(context)
                 if (trigger == Trigger.REAPPLY) {
-                    // Nobody started this run on screen, so it leaves no screen behind.
+                    // Nobody started this run on screen, so it leaves no screen behind (once the new state is in).
                     Notifier.reapplied(context, sim)
-                    Model.clearRun()
+                    clearAfter = true
                 } else {
                     Model.updateRun { it.copy(finished = outcome) }
                 }
@@ -169,9 +182,11 @@ object Engine {
             is Verdict.Fail -> {
                 Model.updateRun { it.copy(finished = outcome) }
                 // Undo it now; keep the set when the failure says nothing about it (Decisions.keepStored).
-                val failures = if (automatic) Store.reapplyFailures(sim.subId) + 1 else 0
-                val keep = Decisions.keepStored(automatic, outcome.reason, failures)
-                if (keep && automatic) Store.setReapplyFailures(sim.subId, failures)
+                // A stopped job proved nothing, so it does not count toward deleting the set.
+                val counts = automatic && outcome.reason != Reason.STOPPED
+                val failures = Store.reapplyFailures(sim.subId) + if (counts) 1 else 0
+                val keep = Decisions.keepStored(automatic, outcome.reason, failures, Store.isVerified(sim.subId), transientBroker)
+                if (keep && counts) Store.setReapplyFailures(sim.subId, failures)
                 rollback(context, sim.subId, outcome.reason, detail, keepStored = keep)
                 // The Undone screen takes over and says why (mock-up screen 6).
                 Model.clearRun()
@@ -179,6 +194,7 @@ object Engine {
         }
         Store.clearInFlight()
         Model.refresh(context)
+        if (clearAfter) Model.clearRun()
         return outcome
     }
 
@@ -234,7 +250,7 @@ object Engine {
         Model.markClearing(subId, true)
         Store.markOwed(subId)
         if (!keepStored) Store.deleteStored(subId)
-        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name, detail))
+        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Outcome.ROLLED_BACK, reason.name, detail))
         if (settle(context, subId)) Notifier.rolledBack(context, subId, reason)
     }
 
@@ -243,7 +259,7 @@ object Engine {
         Model.markClearing(subId, true)
         Store.markOwed(subId)
         Store.deleteStored(subId)
-        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_UNDONE, "by tap"))
+        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Outcome.UNDONE, "by tap"))
         settle(context, subId)
     }
 
@@ -372,7 +388,10 @@ object Engine {
                     inService = sim != null && Phone.inService(context, sim.subId)
                 )
             when (step) {
-                ReapplyStep.OWED, ReapplyStep.ABSENT, ReapplyStep.LIVE -> Unit
+                ReapplyStep.ABSENT, ReapplyStep.LIVE -> Unit
+
+                // Its clear comes first (retryOwed); until it lands, the set is not back and the notice stays.
+                ReapplyStep.OWED -> allDone = false
 
                 ReapplyStep.LATER -> {
                     Log.i(TAG, "subId ${stored.subId}: not now (not loaded, cap reached, no Shizuku, a call or no service)")
@@ -380,8 +399,17 @@ object Engine {
                 }
 
                 ReapplyStep.OTHER_SIM -> {
+                    // Never apply a set to another SIM. If its values are still live, clear them, so the
+                    // screen's "Stock" is true; either way the history says why the set went.
                     Log.i(TAG, "subId ${stored.subId} now holds another SIM: its stored set is deleted")
-                    Store.deleteStored(stored.subId) // never apply a set to another SIM
+                    val live = Phone.overridesLive(context, stored)
+                    Store.deleteStored(stored.subId)
+                    Store.addEvent(ApplyEvent(System.currentTimeMillis(), stored.subId, Outcome.UNDONE, "another SIM"))
+                    if (live) {
+                        Model.markClearing(stored.subId, true)
+                        Store.markOwed(stored.subId)
+                        if (!settle(context, stored.subId)) allDone = false
+                    }
                 }
 
                 ReapplyStep.APPLY -> {
@@ -415,14 +443,16 @@ object Engine {
             // No answer in airplane mode or out of coverage says nothing about the settings.
             if (!Phone.inService(context, sim.subId)) continue
             val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.USSD_TIMEOUT_MS) ?: continue
-            when (SafetyNet.daily(answered, Store.dailyFailures(sim.subId))) {
+            val now = System.currentTimeMillis()
+            val before = Decisions.dailyFailuresBefore(Store.dailyFailures(sim.subId), Store.dailyFailedAt(sim.subId), now)
+            when (SafetyNet.daily(answered, before)) {
                 SafetyNet.DailyAction.OK -> {
                     Store.setDailyFailures(sim.subId, 0)
-                    Store.addEvent(ApplyEvent(System.currentTimeMillis(), sim.subId, Store.OUTCOME_DAILY_OK, code))
+                    Store.addEvent(ApplyEvent(System.currentTimeMillis(), sim.subId, Outcome.DAILY_OK, code))
                 }
 
                 SafetyNet.DailyAction.RETRY_LATER -> {
-                    Store.setDailyFailures(sim.subId, 1)
+                    Store.setDailyFailures(sim.subId, 1, now)
                     retry = true
                 }
 

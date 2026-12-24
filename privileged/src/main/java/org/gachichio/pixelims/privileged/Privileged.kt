@@ -31,6 +31,8 @@ object ShizukuGate {
     private const val GONE_WAIT_MS = 3_000L
     private const val GONE_POLL_MS = 50L
     private const val SETTLE_MS = 300L
+    private const val ROOT_UID = 0
+    private const val SHELL_UID = 2000
 
     /**
      * SHA-256 of RikkaApps' Shizuku signing certificate. Read from Brian's installed Shizuku at
@@ -72,6 +74,8 @@ object ShizukuGate {
         val granted =
             try {
                 if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return Status.NOT_RUNNING
+                // A server running as anything but root or shell is not the Shizuku the app was built for.
+                if (Shizuku.getUid() != ROOT_UID && Shizuku.getUid() != SHELL_UID) return Status.CERT_MISMATCH
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Shizuku died during the status check", e)
@@ -256,7 +260,7 @@ data class BrokerResult(val error: String?, val touched: Boolean)
 class BrokerWatcher : IInstrumentationWatcher.Stub() {
     val latch = CountDownLatch(1)
 
-    @Volatile var result = BrokerResult("no result from the broker", true)
+    @Volatile var result = BrokerResult(BrokerRunner.NO_RESULT, true)
         private set
 
     override fun instrumentationStatus(name: ComponentName?, resultCode: Int, results: Bundle?) = Unit
@@ -283,11 +287,16 @@ object BrokerRunner {
         val args = Bundle().apply { BrokerContract.encode(request).forEach { (k, v) -> putString(k, v) } }
         // The helper refuses before the broker even starts, so nothing was written.
         service.startBroker(args, watcher.asBinder())?.let { return BrokerResult(it, false) }
-        if (!watcher.latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return BrokerResult("no result from the broker", true)
+        if (!watcher.latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return BrokerResult(BrokerRunner.NO_RESULT, true)
         return watcher.result
     }
 
+    const val NO_RESULT = "no result from the broker"
+
     fun isCallBlocked(error: String?): Boolean = error == BrokerInstrumentation.ERR_IN_CALL || error == BrokerInstrumentation.ERR_ECBM
+
+    /** A failure that says nothing about the request: a call, emergency callback mode, a hang or a lost result. */
+    fun isTransient(error: String?): Boolean = isCallBlocked(error) || error == BrokerInstrumentation.ERR_TIMEOUT || error == NO_RESULT
 
     fun isRouteClosed(error: String?): Boolean = error?.startsWith("route closed") == true
 }

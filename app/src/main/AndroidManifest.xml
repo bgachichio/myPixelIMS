@@ -46,6 +46,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The only way in for "Turn HD calls back on": not exported, so no other app can start a
+             re-apply by sending MainActivity an extra (the launcher entry above takes none). -->
+        <activity-alias
+            android:name=".ReapplyTap"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <service
             android:name=".VerifyService"
             android:exported="false"

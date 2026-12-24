@@ -33,6 +33,7 @@ class PixelImsApp : Application() {
         super.onCreate()
         Store.init(this)
         Store.recoverInFlight()
+        applyNightMode(this, Store.theme)
         ShizukuGate.init(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
         Notifier.channels(this)
         // Shizuku arriving late (Wi-Fi joined after boot) re-applies, and pays any owed clear,
@@ -57,7 +58,7 @@ class VerifyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val undoing = action == ACTION_UNDO || action == ACTION_REPORT_FAILED
+        val undoing = action == ACTION_UNDO || action == ACTION_REPORT_FAILED || action == ACTION_RETRY_OWED
         startForeground(Notifier.RUN_ID, Notifier.running(this, undoing), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pims:check")
         val args = intent?.extras?.let { e -> e.keySet().associateWith { e.getString(it) } }
@@ -74,8 +75,14 @@ class VerifyService : Service() {
                     ACTION_REPORT_FAILED ->
                         args?.get(BrokerContract.ARG_SUB)?.toIntOrNull()?.let { Engine.rollback(this, it, SafetyNet.Reason.USER_REPORTED) }
 
-                    ACTION_REAPPLY ->
+                    // An owed clear comes first, so a tapped re-apply never leaves one behind.
+                    ACTION_REAPPLY -> {
+                        Engine.retryOwed(this)
                         if (!Engine.reapplyAll(this, waitForShizuku = true, byTap = args?.get(ARG_TAP) == "1")) Notifier.tapToRestore(this)
+                    }
+
+                    // "Try undoing again": clears what is owed, and keeps a set kept for its re-apply.
+                    ACTION_RETRY_OWED -> Engine.retryOwed(this)
                 }
             } finally {
                 if (lock.isHeld) lock.release()
@@ -91,6 +98,7 @@ class VerifyService : Service() {
         const val ACTION_UNDO = "org.gachichio.pixelims.UNDO"
         const val ACTION_REPORT_FAILED = "org.gachichio.pixelims.REPORT_FAILED"
         const val ACTION_REAPPLY = "org.gachichio.pixelims.REAPPLY"
+        const val ACTION_RETRY_OWED = "org.gachichio.pixelims.RETRY_OWED"
 
         /** On ACTION_REAPPLY: Brian asked for it, by the Home button or the notice. */
         const val ARG_TAP = "pims_tap"
@@ -114,6 +122,8 @@ class ReapplyJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val stopped = AtomicBoolean(false)
         current = stopped
+        running = true
+        rerun = false
         Engine.submit {
             try {
                 // A job stopped while it queued behind another run does nothing.
@@ -126,7 +136,10 @@ class ReapplyJob : JobService() {
                     Notifier.cancelTapToRestore(this)
                 }
             } finally {
+                running = false
                 jobFinished(params, false)
+                // A change that arrived while this ran (another SIM loading) gets its own run.
+                if (rerun) schedule(this)
             }
         }
         return true
@@ -141,10 +154,18 @@ class ReapplyJob : JobService() {
     companion object {
         private const val ID = 1
 
+        @Volatile private var running = false
+
+        @Volatile private var rerun = false
+
         fun schedule(context: Context) {
             val js = context.getSystemService(JobScheduler::class.java)
-            // Scheduling over a pending or running job would stop the check it is running.
-            if (js.getPendingJob(ID) != null) return
+            // Scheduling over a pending or running job would stop the check it is running; a running
+            // one runs again when it ends instead.
+            if (js.getPendingJob(ID) != null) {
+                if (running) rerun = true
+                return
+            }
             val job =
                 JobInfo
                     .Builder(ID, ComponentName(context, ReapplyJob::class.java))
@@ -233,7 +254,7 @@ class StatusTile : TileService() {
         super.onStartListening()
         Model.refreshAsync(this) {
             // An undo running or owed leaves the change live: never "Stock" until it has landed.
-            val pending = Model.sims.firstOrNull { it.status == SimStatus.UNDOING || it.status == SimStatus.OWED }?.status
+            val pending = Model.sims.firstOrNull { it.status == SimStatus.UNDOING || it.status == SimStatus.OWED || it.status == SimStatus.APPLYING }?.status
             val on = pending != null || Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
             qsTile?.apply {
                 state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
@@ -256,9 +277,9 @@ object Notifier {
     private const val STATUS_ID = 13
     private const val OWED_ID = 14
     private const val CH_RUN = "run"
-    private const val CH_ALERT = "alerts"
+    const val CH_ALERT = "alerts"
     private const val CH_STATUS = "status"
-    const val EXTRA_REAPPLY = "reapply"
+    const val REAPPLY_TAP = "org.gachichio.pixelims.ReapplyTap"
 
     fun channels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -274,7 +295,8 @@ object Notifier {
     private fun open(context: Context, reapply: Boolean = false) = PendingIntent.getActivity(
         context,
         if (reapply) 1 else 0,
-        Intent(context, MainActivity::class.java).putExtra(EXTRA_REAPPLY, reapply).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        // The re-apply goes through the non-exported alias, which MainActivity checks before it acts.
+        Intent().setClassName(context, if (reapply) REAPPLY_TAP else MainActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -286,6 +308,8 @@ object Notifier {
         .setStyle(Notification.BigTextStyle().bigText(text))
         .setContentIntent(open(context))
         .setAutoCancel(true)
+        // Carrier name and state only, nothing private: readable on the lock screen, where an owed undo matters most.
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
 
     private fun post(context: Context, id: Int, n: Notification) {
         val nm = context.getSystemService(NotificationManager::class.java)
