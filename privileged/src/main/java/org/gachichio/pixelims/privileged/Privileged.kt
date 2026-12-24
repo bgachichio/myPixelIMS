@@ -39,7 +39,7 @@ object ShizukuGate {
      * T0 (`apksigner verify --print-certs`) and pinned before release; scripts/sign-and-publish.sh
      * refuses to sign while it is empty. Advisory only: it proves the package, not the binder (M7 row 2).
      */
-    const val SHIZUKU_CERT_SHA256 = ""
+    const val SHIZUKU_CERT_SHA256 = "268b5590e868fb08bae7e0ac413564cd1ff88f5ccff74af9dbd0dc918e30db30"
 
     enum class Status { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, CERT_MISMATCH, READY }
 
