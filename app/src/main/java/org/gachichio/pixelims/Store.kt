@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import org.gachichio.pixelims.core.ApplyEvent
+import org.gachichio.pixelims.core.Outcome
 import org.gachichio.pixelims.core.ReapplyGuard
 import org.gachichio.pixelims.core.StoredApply
 
@@ -45,8 +46,10 @@ object Store {
 
     /** False when the record could not be saved: the caller must not leave the change live. */
     fun saveStored(s: StoredApply): Boolean {
+        // The same set again (a re-apply after a restart) keeps Brian's call and SMS check; a new one asks again.
+        val same = stored(s.subId)?.let { it.request == s.request && it.matches(s.subId, s.carrierId, s.mccMnc) } == true
         if (!writeAtomically(file(s.subId), s.encode())) return false
-        prefs.edit().remove(KEY_CHECKED + s.subId).apply()
+        if (!same) prefs.edit().remove(KEY_CHECKED + s.subId).apply()
         return true
     }
 
@@ -73,7 +76,7 @@ object Store {
     /** Always deleted before a clear, so a rollback can never trigger its own re-apply (S4-7). */
     fun deleteStored(subId: Int) {
         file(subId).delete()
-        prefs.edit().remove(KEY_CHECKED + subId).apply()
+        prefs.edit().remove(KEY_CHECKED + subId).remove(KEY_REAPPLY_FAILS + subId).apply()
     }
 
     // ---- Brian's own call and SMS check (Active -> Checked) ----------------------------------
@@ -91,7 +94,27 @@ object Store {
     fun clearOwed(subId: Int) = prefs.edit().putStringSet(KEY_OWED, (owed() - subId).map { it.toString() }.toSet()).commit()
 
     /** A restart clears every in-memory override, so every owed clear is paid. */
-    fun clearAllOwed() = prefs.edit().remove(KEY_OWED).commit()
+    fun clearAllOwed() = prefs.edit().remove(KEY_OWED).remove(KEY_IN_FLIGHT).commit()
+
+    // ---- In flight: a write whose verdict has not landed yet ---------------------------------
+
+    /** Marked before the broker writes, cleared once the verdict is handled (committed, so it survives a kill). */
+    fun markInFlight(subId: Int) = prefs.edit().putInt(KEY_IN_FLIGHT, subId).commit()
+
+    fun clearInFlight() = prefs.edit().remove(KEY_IN_FLIGHT).commit()
+
+    /**
+     * At process start: a run that never reached its verdict (the app died mid-check) left a write
+     * nobody checked. It becomes an owed clear, so the next chance clears it and a stored set is
+     * re-applied with its checks.
+     */
+    fun recoverInFlight() {
+        val sub = prefs.getInt(KEY_IN_FLIGHT, -1)
+        if (sub < 0) return
+        Log.w(TAG, "subId $sub: a check never finished; its write is owed a clear")
+        markOwed(sub)
+        clearInFlight()
+    }
 
     /** The helper's last problem in its own words, with the time, for Health's report. */
     var lastHelperProblem: String?
@@ -134,6 +157,11 @@ object Store {
 
     fun setDailyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_DAILY + subId, n).apply()
 
+    /** Automatic re-applies of a kept set that failed in a row, across restarts (Decisions.keepStored). */
+    fun reapplyFailures(subId: Int) = prefs.getInt(KEY_REAPPLY_FAILS + subId, 0)
+
+    fun setReapplyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_REAPPLY_FAILS + subId, n).apply()
+
     // ---- History: last 50 outcomes ------------------------------------------------------------
 
     fun events(): List<ApplyEvent> = File(dir.parentFile, "events").takeIf { it.exists() }?.readLines()?.mapNotNull(ApplyEvent::decode).orEmpty()
@@ -144,7 +172,7 @@ object Store {
     }
 
     /** The last rollback Brian has not dismissed yet, for the Undone screen. */
-    fun pendingUndone(): ApplyEvent? = events().lastOrNull()?.takeIf { it.outcome == OUTCOME_ROLLED_BACK && it.atMs > prefs.getLong(KEY_UNDONE_SEEN, 0) }
+    fun pendingUndone(): ApplyEvent? = Outcome.pendingRollback(events(), prefs.getLong(KEY_UNDONE_SEEN, 0))
 
     fun dismissUndone() = prefs.edit().putLong(KEY_UNDONE_SEEN, System.currentTimeMillis()).apply()
 
@@ -168,21 +196,23 @@ object Store {
         get() = prefs.getBoolean(KEY_SETUP, false)
         set(v) = prefs.edit().putBoolean(KEY_SETUP, v).apply()
 
-    const val OUTCOME_ACTIVE = "active"
-    const val OUTCOME_ROLLED_BACK = "rolled back"
-    const val OUTCOME_REAPPLIED = "re-applied"
-    const val OUTCOME_UNDONE = "undone"
-    const val OUTCOME_DAILY_OK = "daily check passed"
+    const val OUTCOME_ACTIVE = Outcome.ACTIVE
+    const val OUTCOME_ROLLED_BACK = Outcome.ROLLED_BACK
+    const val OUTCOME_REAPPLIED = Outcome.REAPPLIED
+    const val OUTCOME_UNDONE = Outcome.UNDONE
+    const val OUTCOME_DAILY_OK = Outcome.DAILY_OK
 
     private const val TAG = "pims.Store"
     private val STORED_NAME = Regex("sim-\\d+")
 
     private const val KEY_CHECKED = "checked."
     private const val KEY_OWED = "owed"
+    private const val KEY_IN_FLIGHT = "in_flight"
     private const val KEY_HELPER_PROBLEM = "helper_problem"
     private const val KEY_OWN_WRITE = "own_write"
     private const val KEY_GUARD = "guard."
     private const val KEY_DAILY = "daily."
+    private const val KEY_REAPPLY_FAILS = "reapply_fails."
     private const val KEY_UNDONE_SEEN = "undone_seen"
     private const val KEY_REAPPLY = "reapply"
     private const val KEY_THEME = "theme"

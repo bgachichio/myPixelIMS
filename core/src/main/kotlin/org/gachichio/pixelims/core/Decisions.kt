@@ -1,0 +1,117 @@
+package org.gachichio.pixelims.core
+
+import org.gachichio.pixelims.core.SafetyNet.Reason
+
+/** History outcomes, shared by the app's store and the decisions below. */
+object Outcome {
+    const val ACTIVE = "active"
+    const val ROLLED_BACK = "rolled back"
+    const val REAPPLIED = "re-applied"
+    const val UNDONE = "undone"
+    const val DAILY_OK = "daily check passed"
+
+    /** Outcomes that end what a SIM's earlier rollback said. */
+    private val SUPERSEDE = setOf(ACTIVE, REAPPLIED, UNDONE)
+    private val CHECKS = setOf(ACTIVE, REAPPLIED, DAILY_OK)
+
+    /** The last rollback after [seenAtMs] that no later apply or undo on the same SIM has ended. */
+    fun pendingRollback(events: List<ApplyEvent>, seenAtMs: Long): ApplyEvent? = events
+        .withIndex()
+        .lastOrNull { (i, e) ->
+            e.outcome == ROLLED_BACK && e.atMs > seenAtMs &&
+                events.drop(i + 1).none { it.subId == e.subId && it.outcome in SUPERSEDE }
+        }?.value
+
+    /** A SIM's latest check or rollback, for Health: a pass only while nothing undid it since. */
+    fun lastCheck(events: List<ApplyEvent>, subId: Int): ApplyEvent? =
+        events.lastOrNull { it.subId == subId && (it.outcome in CHECKS || it.outcome == ROLLED_BACK || it.outcome == UNDONE) }
+
+    fun passed(e: ApplyEvent?): Boolean = e != null && e.outcome in CHECKS
+}
+
+/**
+ * The engine's decisions, as pure functions the JVM tests reach. The app reads the phone and
+ * the store, passes what it read here, and does what comes back.
+ */
+object Decisions {
+    /** TelephonyManager.NETWORK_TYPE_UNKNOWN and NETWORK_TYPE_IWLAN. */
+    const val NETWORK_UNKNOWN = 0
+    const val NETWORK_IWLAN = 18
+
+    /**
+     * Cellular service a check can rely on. Wi-Fi calling alone (IWLAN) does not count: the USSD
+     * check goes over the cellular radio, so it would fail and roll back a set that works.
+     */
+    fun inService(airplane: Boolean, voiceInService: Boolean, dataNetworkType: Int): Boolean =
+        !airplane && (voiceInService || (dataNetworkType != NETWORK_UNKNOWN && dataNetworkType != NETWORK_IWLAN))
+
+    /** What one stored set needs during a re-apply. */
+    enum class ReapplyStep {
+        /** The SIM still owes a clear: that comes first. */
+        OWED,
+
+        /** The SIM is out or switched off: the set waits for it, nothing to report. */
+        ABSENT,
+
+        /** Not yet loaded, the cap reached, no Shizuku, a call or no service: try later. */
+        LATER,
+
+        /** A fully loaded SIM that is not the one the set was made for: delete the set. */
+        OTHER_SIM,
+
+        /** Already live: nothing to do. */
+        LIVE,
+        APPLY
+    }
+
+    data class SimView(val matches: Boolean, val loaded: Boolean)
+
+    fun reapplyStep(
+        owed: Boolean,
+        sim: SimView?,
+        live: Boolean,
+        guardAllows: Boolean,
+        byTap: Boolean,
+        shizukuReady: Boolean,
+        inCall: Boolean,
+        inService: Boolean
+    ): ReapplyStep = when {
+        owed -> ReapplyStep.OWED
+        sim == null -> ReapplyStep.ABSENT
+        !sim.matches && !sim.loaded -> ReapplyStep.LATER
+        !sim.matches -> ReapplyStep.OTHER_SIM
+        live -> ReapplyStep.LIVE
+        !byTap && !guardAllows -> ReapplyStep.LATER
+        !shizukuReady || inCall || !inService -> ReapplyStep.LATER
+        else -> ReapplyStep.APPLY
+    }
+
+    /** Automatic re-apply failures in a row, across restarts, after which a set is deleted. */
+    const val MAX_REAPPLY_FAILURES = 3
+
+    /**
+     * Whether a failed check keeps the stored set. A stopped job proved nothing. An automatic
+     * re-apply of a set that already passed once keeps it when IMS was only slow to come back
+     * after a restart (not registered, or unknown), for [MAX_REAPPLY_FAILURES] failures in a row
+     * across restarts. A USSD failure is the "calls are broken" signal and always deletes, as do
+     * Brian's own Apply or tap, his report and the daily check's two failures.
+     */
+    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int): Boolean {
+        if (reason == Reason.STOPPED) return true
+        val slowIms = reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY
+        return automatic && slowIms && failuresInARow < MAX_REAPPLY_FAILURES
+    }
+
+    /** What an owed clear does now. */
+    enum class OwedStep { STOP, SKIP, CLEAR }
+
+    fun owedStep(shizukuReady: Boolean, simPresent: Boolean): OwedStep = when {
+        !shizukuReady -> OwedStep.STOP
+        !simPresent -> OwedStep.SKIP
+        else -> OwedStep.CLEAR
+    }
+
+    /** A carrier-config change or app update: is there work for the re-apply job (sets to restore, or a clear owed)? */
+    fun configChangeNeedsJob(sinceOwnWriteMs: Long, reapplyOn: Boolean, anyStored: Boolean, anyOwed: Boolean): Boolean =
+        sinceOwnWriteMs >= SafetyNet.OWN_WRITE_QUIET_MS && (anyOwed || (reapplyOn && anyStored))
+}

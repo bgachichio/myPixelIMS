@@ -120,6 +120,7 @@ import org.gachichio.pixelims.core.BrokerRequest
 import org.gachichio.pixelims.core.Controls
 import org.gachichio.pixelims.core.FiveG
 import org.gachichio.pixelims.core.Masker
+import org.gachichio.pixelims.core.Outcome
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.core.Selection
 import org.gachichio.pixelims.core.Toggle
@@ -554,14 +555,15 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                     }
                 }
                 Spacer(Modifier.padding(top = 12.dp))
-                // The owed tag and headline are the same words: say them once.
-                if (sim.status != SimStatus.OWED) Tag(stringResource(Text.status(sim.status)), fg, bg)
+                // The owed and undoing tags and headlines are the same words: say them once.
+                if (sim.status != SimStatus.OWED && sim.status != SimStatus.UNDOING) Tag(stringResource(Text.status(sim.status)), fg, bg)
                 Headline(
                     stringResource(
                         when (sim.status) {
                             SimStatus.ACTIVE, SimStatus.CHECKED -> R.string.home_on
                             SimStatus.OWED -> R.string.s_owed
                             SimStatus.WAITING -> R.string.home_waiting
+                            SimStatus.UNDOING -> R.string.s_undoing
                             else -> R.string.home_off
                         }
                     )
@@ -573,6 +575,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                             SimStatus.CHECKED -> R.string.home_on_checked
                             SimStatus.OWED -> R.string.home_owed_h
                             SimStatus.WAITING -> R.string.home_waiting_h
+                            SimStatus.UNDOING -> R.string.u_undoing_h
                             else -> R.string.home_off_h
                         }
                     ),
@@ -580,11 +583,13 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                     TextAlign.Center
                 )
             }
-            blocked?.let { b ->
+            // The SIM on screen that owes a clear already says so, with its own button: no second card.
+            blocked?.takeUnless { it == Blocked.CLEAR_OWED && sim.status == SimStatus.OWED }?.let { b ->
                 val (t, a) = Text.blocked(b)
                 Card(color = LocalTones.current.coralC) {
                     Text(stringResource(t), style = MaterialTheme.typography.titleMedium, color = LocalTones.current.coral)
-                    TextButton(onClick = { blockedAction(ctx, b) }) { Text(stringResource(a)) }
+                    // Coral on the coral card: primary there falls below 4.5:1 in the light theme.
+                    TextButton(onClick = { blockedAction(ctx, b) }) { Text(stringResource(a), color = LocalTones.current.coral) }
                 }
             }
             val preset = sim.info.preset
@@ -662,10 +667,17 @@ private fun blockedAction(ctx: Context, b: Blocked) {
         Blocked.SHIZUKU_STOPPED -> openShizuku(ctx)
         Blocked.SHIZUKU_PERMISSION -> askShizuku(ctx)
         Blocked.PHONE_PERMISSION, Blocked.CALL_PERMISSION -> openAppSettings(ctx)
-        Blocked.CERT_MISMATCH, Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/issues")
+        Blocked.CERT_MISMATCH -> openUrl(ctx, "$REPO_URL/issues")
+        Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/releases")
         Blocked.IN_CALL -> Model.refreshAsync(ctx)
-        Blocked.CLEAR_OWED -> ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Blocked.CLEAR_OWED -> retryOwedUndo(ctx)
     }
+}
+
+/** The owed card's button: try the undo again when Shizuku is up, otherwise open Shizuku first. */
+private fun retryOwedUndo(ctx: Context) {
+    if (Model.shizuku != ShizukuGate.Status.READY) return openShizuku(ctx)
+    Model.sims.filter { it.status == SimStatus.OWED }.forEach { startUndo(ctx, it.info.subId) }
 }
 
 private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size
@@ -736,6 +748,9 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
                     startApply(ctx, request)
                     onDismiss()
                 },
+                // Never over a run or an undo already going (one in the background included). Blocked stops
+                // an Apply, never an undo (Home's rule: a closed route or no call access never blocks undo).
+                enabled = Model.run == null && Model.sims.none { it.status == SimStatus.UNDOING } && (selection == null || Model.blocked(ctx) == null),
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp)
             ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply)) }
         }
@@ -942,7 +957,8 @@ private fun UndoneScreen(subId: Int, reason: String) {
         Hero {
             Ring(1f, tones.coral, pulse = false) { Icon(painterResource(R.drawable.ic_back), null, tint = tones.coral, modifier = Modifier.size(44.dp)) }
             Spacer(Modifier.padding(top = 12.dp))
-            Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
+            // While undoing or owed, the headline says so: no tag repeating it.
+            if (sim?.status != SimStatus.UNDOING && sim?.status != SimStatus.OWED) Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
             Headline(stringResource(title))
             Body(stringResource(sub), Modifier.padding(top = 4.dp), TextAlign.Center)
         }
@@ -982,7 +998,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val stored = remember(subId, Model.sims) { Store.stored(subId)?.takeIf { sim.matches(it) } }
     val initial = stored?.let { BrokerContract.selection(it.request) } ?: Selection(emptySet())
     val preset = sim.preset
-    var sel by rememberSaveable(subId, stateSaver = SelectionSaver) { mutableStateOf(initial) }
+    var sel by rememberSaveable(subId, initial, stateSaver = SelectionSaver) { mutableStateOf(initial) }
     val changed = sel != initial
     val lockedUssd = preset != null
 
@@ -1111,16 +1127,24 @@ private fun HealthScreen(back: () -> Unit) {
     Page(stringResource(R.string.nav_health), onBack = back) {
         Section(stringResource(R.string.he_checked))
         sims.forEach { s ->
-            val last =
-                events.lastOrNull {
-                    it.subId == s.info.subId &&
-                        (it.outcome == Store.OUTCOME_ACTIVE || it.outcome == Store.OUTCOME_REAPPLIED || it.outcome == Store.OUTCOME_DAILY_OK)
-                }
+            // A later rollback or undo ends what an earlier pass said.
+            val last = Outcome.lastCheck(events, s.info.subId)
+            val passed = Outcome.passed(last)
+            val at = last?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs)) }
             HealthRow(
                 stringResource(R.string.he_ims, s.info.carrier),
-                last?.let { stringResource(R.string.he_last, java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))) }
-                    ?: stringResource(R.string.he_never),
-                ok = last != null
+                when {
+                    at == null -> stringResource(R.string.he_never)
+                    passed -> stringResource(R.string.he_last, at)
+                    else -> stringResource(R.string.he_ended, at)
+                },
+                // An undo Brian asked for is neutral; a rollback is not.
+                ok =
+                    when {
+                        passed -> true
+                        last?.outcome == Store.OUTCOME_UNDONE -> null
+                        else -> false
+                    }
             )
         }
         sims.filter { it.status == SimStatus.ACTIVE }.forEach {

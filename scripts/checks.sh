@@ -31,7 +31,8 @@ if [ "$(echo "$adopt" | grep -c .)" -eq 1 ] && [[ "$adopt" == *MODIFY_PHONE_STAT
 else bad "T25 broker adoption is not exactly one call with MODIFY_PHONE_STATE + READ_PRIVILEGED_PHONE_STATE"; fi
 
 # T25: the UserService AIDL has destroy() plus exactly 3 methods.
-n=$(grep -cE '^\s*[a-zA-Z].*\(.*\)\s*=\s*[0-9]+;' "$src_priv"/aidl/org/gachichio/pixelims/privileged/IPrivilegedService.aidl)
+# Every method ends in ")" then an optional "= N" then ";", however it is wrapped across lines.
+n=$(sed 's#//.*##' "$src_priv"/aidl/org/gachichio/pixelims/privileged/IPrivilegedService.aidl | tr '\n' ' ' | grep -oE '\)[[:space:]]*(=[[:space:]]*[0-9]+[[:space:]]*)?;' | wc -l)
 [ "$n" -eq 4 ] && ok "T25 UserService has destroy + 3 methods" || bad "T25 UserService has $n methods (want 4 incl. destroy)"
 if grep -rqE '\.daemon\(false\)' "$src_priv" && ! grep -rqE '\.daemon\(true\)' "$src_priv"; then
   ok "T25 UserService daemon(false)"
@@ -60,8 +61,10 @@ grep -q 'allowBackup="false"' "$src_app"/AndroidManifest.xml && ok "backup off" 
 
 # T40 and "never persistent": every overrideConfig write passes persistent = false, and the
 # calls that change the setting the user sees are absent.
-inv=$(grep -rh 'override.invoke(' "$src_priv" || true)
-if [ "$(echo "$inv" | grep -c .)" -ge 1 ] && [ "$(echo "$inv" | grep -c .)" -eq "$(echo "$inv" | grep -cE ', false\)$')" ] \
+# The method is looked up once, and every call on the CarrierConfigManager, whatever it is named, ends in false.
+lookups=$(grep -rhoE '"overrideConfig"' app/src privileged/src core/src | wc -l)
+inv=$(grep -rhE '\.invoke\(ccm,' "$src_priv" || true)
+if [ "$lookups" -eq 1 ] && [ "$(echo "$inv" | grep -c .)" -ge 1 ] && [ "$(echo "$inv" | grep -c .)" -eq "$(echo "$inv" | grep -cE ', false\)$')" ] \
   && ! grep -rqE 'setVoNrEnabled|setAdvancedCallingSettingEnabled|persistent\s*=\s*true' app/src privileged/src core/src; then
   ok "T40 overrides never persistent"
 else bad "T40 a persistent override or a user-setting call"; fi
@@ -93,6 +96,15 @@ if [ $# -ge 1 ]; then
     /android:exported\(.*\)=true/{ if (kind!="") { print name; kind="" } }' | sort)
   want=$(printf '%s\n' org.gachichio.pixelims.BootReceiver org.gachichio.pixelims.MainActivity org.gachichio.pixelims.StatusTile rikka.shizuku.ShizukuProvider | sort)
   [ "$exported" = "$want" ] && ok "T15 exactly 4 exported components" || { bad "T15 exported set differs:"; echo "$exported"; }
+  # R8 cannot see the hidden watcher superclass: the broker's result method must survive by name,
+  # or every Apply in the release build ends without a result.
+  dex=$(unzip -p "$apk" 'classes*.dex' | tr -c '[:print:]' '\n')
+  # Here-strings, not pipes: grep -q stops early, and under pipefail the writer's SIGPIPE would fail the check.
+  if grep -q 'org/gachichio/pixelims/privileged/BrokerWatcher' <<< "$dex" && grep -qx 'instrumentationFinished' <<< "$dex"; then
+    ok "R8 kept BrokerWatcher.instrumentationFinished"
+  else bad "R8 removed or renamed the broker's result watcher"; fi
+else
+  echo "note no APK given: APK checks skipped"
 fi
 
 exit $fail

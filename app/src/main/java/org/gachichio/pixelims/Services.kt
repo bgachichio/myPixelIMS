@@ -24,6 +24,7 @@ import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.gachichio.pixelims.core.BrokerContract
+import org.gachichio.pixelims.core.Decisions
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.privileged.ShizukuGate
 
@@ -31,6 +32,7 @@ class PixelImsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        Store.recoverInFlight()
         ShizukuGate.init(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
         Notifier.channels(this)
         // Shizuku arriving late (Wi-Fi joined after boot) re-applies, and pays any owed clear,
@@ -54,9 +56,10 @@ class VerifyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(Notifier.RUN_ID, Notifier.running(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pims:check")
         val action = intent?.action
+        val undoing = action == ACTION_UNDO || action == ACTION_REPORT_FAILED
+        startForeground(Notifier.RUN_ID, Notifier.running(this, undoing), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pims:check")
         val args = intent?.extras?.let { e -> e.keySet().associateWith { e.getString(it) } }
         pending.incrementAndGet()
         Engine.submit {
@@ -212,9 +215,11 @@ class BootReceiver : BroadcastReceiver() {
                 if (Store.allStored().isNotEmpty()) DailyCheckJob.schedule(context)
             }
 
+            // A SIM coming back or the app updated: restore sets, and pay a clear still owed.
             Intent.ACTION_MY_PACKAGE_REPLACED, CarrierConfigManager.ACTION_CARRIER_CONFIG_CHANGED -> {
-                if (Store.sinceOwnWriteMs() < SafetyNet.OWN_WRITE_QUIET_MS) return
-                if (Store.reapply && Store.allStored().isNotEmpty()) ReapplyJob.schedule(context)
+                if (Decisions.configChangeNeedsJob(Store.sinceOwnWriteMs(), Store.reapply, Store.allStored().isNotEmpty(), Store.owed().isNotEmpty())) {
+                    ReapplyJob.schedule(context)
+                }
             }
 
             else -> Log.w("pims.Boot", "dropped intent with action ${intent.action}")
@@ -227,10 +232,12 @@ class StatusTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         Model.refreshAsync(this) {
-            val on = Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
+            // An undo running or owed leaves the change live: never "Stock" until it has landed.
+            val pending = Model.sims.firstOrNull { it.status == SimStatus.UNDOING || it.status == SimStatus.OWED }?.status
+            val on = pending != null || Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
             qsTile?.apply {
                 state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                subtitle = getString(if (on) R.string.tile_on else R.string.s_stock)
+                subtitle = getString(pending?.let { Text.status(it) } ?: if (on) R.string.tile_on else R.string.s_stock)
                 updateTile()
             }
         }
@@ -285,8 +292,12 @@ object Notifier {
         if (nm.areNotificationsEnabled()) nm.notify(id, n)
     }
 
-    fun running(context: Context): Notification =
+    /** The foreground notice: a check (with its 90 s promise), or an undo, which makes no such promise. */
+    fun running(context: Context, undoing: Boolean = false): Notification = if (undoing) {
+        base(context, CH_RUN, R.string.n_undo_title, context.getString(R.string.u_undoing_h)).setOngoing(true).setAutoCancel(false).build()
+    } else {
         base(context, CH_RUN, R.string.n_run_title, context.getString(R.string.n_run_text)).setOngoing(true).setAutoCancel(false).build()
+    }
 
     fun reapplied(context: Context, sim: SimInfo) =
         post(context, STATUS_ID, base(context, CH_STATUS, R.string.n_back_title, context.getString(R.string.n_back_text, sim.carrier)).build())

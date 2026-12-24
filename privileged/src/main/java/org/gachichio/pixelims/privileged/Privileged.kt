@@ -215,6 +215,10 @@ object ShizukuGate {
             } catch (e: Exception) {
                 Log.w(TAG, "check run failed", e)
                 Bound.Failed("the check failed: ${e.javaClass.simpleName}")
+            } catch (e: LinkageError) {
+                // A hidden class Android 17 no longer lets the app reach (the watcher stub): a closed route, not a crash.
+                Log.e(TAG, "hidden API missing", e)
+                Bound.Failed("route closed: ${e.javaClass.simpleName}")
             }
         } catch (e: Exception) {
             Log.w(TAG, "UserService run failed", e)
@@ -244,34 +248,43 @@ object ShizukuGate {
  */
 data class BrokerResult(val error: String?, val touched: Boolean)
 
+/**
+ * The broker's result arrives here, called only by the framework's Stub.onTransact. A named class so
+ * proguard-rules.pro can keep it by name: R8 cannot see the hidden superclass, so a rule on
+ * "extends" matches nothing, and checks.sh asserts the method survives in the release APK.
+ */
+class BrokerWatcher : IInstrumentationWatcher.Stub() {
+    val latch = CountDownLatch(1)
+
+    @Volatile var result = BrokerResult("no result from the broker", true)
+        private set
+
+    override fun instrumentationStatus(name: ComponentName?, resultCode: Int, results: Bundle?) = Unit
+
+    override fun instrumentationFinished(name: ComponentName?, resultCode: Int, results: Bundle?) {
+        result =
+            if (resultCode == Activity.RESULT_OK) {
+                BrokerResult(null, true)
+            } else {
+                BrokerResult(
+                    results?.getString(BrokerContract.RESULT_ERROR) ?: results?.getString("shortMsg") ?: "broker result $resultCode",
+                    results?.getBoolean(BrokerContract.RESULT_TOUCHED, true) ?: true
+                )
+            }
+        latch.countDown()
+    }
+}
+
 /** Runs one broker request and waits for its result (from Pixel IMS `BrokerRunner`, GPL-3.0). */
 object BrokerRunner {
     /** Blocking; callers are on the engine's single worker, so runs never overlap. */
     fun run(service: IPrivilegedService, request: BrokerRequest): BrokerResult {
-        val latch = CountDownLatch(1)
-        var result = BrokerResult("no result from the broker", true)
-        val watcher =
-            object : IInstrumentationWatcher.Stub() {
-                override fun instrumentationStatus(name: ComponentName?, resultCode: Int, results: Bundle?) = Unit
-
-                override fun instrumentationFinished(name: ComponentName?, resultCode: Int, results: Bundle?) {
-                    result =
-                        if (resultCode == Activity.RESULT_OK) {
-                            BrokerResult(null, true)
-                        } else {
-                            BrokerResult(
-                                results?.getString(BrokerContract.RESULT_ERROR) ?: results?.getString("shortMsg") ?: "broker result $resultCode",
-                                results?.getBoolean(BrokerContract.RESULT_TOUCHED, true) ?: true
-                            )
-                        }
-                    latch.countDown()
-                }
-            }
+        val watcher = BrokerWatcher()
         val args = Bundle().apply { BrokerContract.encode(request).forEach { (k, v) -> putString(k, v) } }
         // The helper refuses before the broker even starts, so nothing was written.
         service.startBroker(args, watcher.asBinder())?.let { return BrokerResult(it, false) }
-        if (!latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return BrokerResult("no result from the broker", true)
-        return result
+        if (!watcher.latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return BrokerResult("no result from the broker", true)
+        return watcher.result
     }
 
     fun isCallBlocked(error: String?): Boolean = error == BrokerInstrumentation.ERR_IN_CALL || error == BrokerInstrumentation.ERR_ECBM

@@ -100,11 +100,21 @@ class BrokerInstrumentation : Instrumentation() {
         // After the watchdog has answered, a late thread writes nothing more (the app has moved on).
         if (done.get()) return ERR_TIMEOUT
         touched = true
-        override.invoke(ccm, request.subId, null, false)
+        try {
+            override.invoke(ccm, request.subId, null, false)
+        } catch (e: InvocationTargetException) {
+            // A permission refusal of the first write changed nothing, so there is nothing to undo.
+            if (e.targetException is SecurityException) touched = false
+            throw e
+        }
         if (done.get()) return ERR_TIMEOUT
         if (keys.isNotEmpty()) override.invoke(ccm, request.subId, toBundle(keys), false)
 
         if (done.get()) return ERR_TIMEOUT
+        // A call (an emergency call too) that began during the writes keeps its IMS: no reset under it.
+        // The values landed unchecked, so this is a failure (touched): the app undoes it after hang-up.
+        if (ctx.getSystemService(TelecomManager::class.java).isInCall) return ERR_IN_CALL
+        if (TelephonyManager::class.java.getMethod("getEmergencyCallbackMode").invoke(tm) as Boolean) return ERR_ECBM
         ITelephony.Stub.asInterface(ServiceManager.getService("phone")).resetIms(slot)
         Log.i(TAG, "wrote ${keys.size} keys on subId ${request.subId}")
         return null
