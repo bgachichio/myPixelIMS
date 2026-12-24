@@ -61,7 +61,7 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
             }
         } catch (e: Throwable) {
             Log.e(TAG, "startBroker failed", e)
-            "route closed: ${e.javaClass.simpleName}"
+            if (e is SecurityException || e is LinkageError) "route closed: ${e.javaClass.simpleName}" else "helper error: ${e.javaClass.simpleName}"
         }
     }
 
@@ -95,7 +95,12 @@ class PrivilegedService(private val context: Context) : IPrivilegedService.Stub(
 
     override fun debugOff(): Boolean = try {
         val p = ProcessBuilder("/system/bin/settings", "put", "global", "adb_wifi_enabled", "0").start()
-        p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0
+        if (p.waitFor(10, TimeUnit.SECONDS)) {
+            p.exitValue() == 0
+        } else {
+            p.destroy()
+            false
+        }
     } catch (e: Exception) {
         Log.w(TAG, "debugOff failed", e)
         false

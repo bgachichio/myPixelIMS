@@ -54,6 +54,7 @@
     <string name="home_turn_back">Turn HD calls back on</string>
     <string name="home_change">Change settings</string>
     <string name="home_undo">Undo on this SIM</string>
+    <string name="home_retry_undo">Try undoing again</string>
     <string name="home_sims">SIMs</string>
     <string name="home_sim_row">%1$s · %2$s</string>
     <string name="home_preset_ready">Kenya preset ready: %1$s</string>
@@ -83,6 +84,7 @@
     <string name="s_active">Check calls</string>
     <string name="s_checked">On</string>
     <string name="s_undone">Undone</string>
+    <string name="s_undoing">Undoing</string>
     <string name="s_owed">Not undone yet</string>
     <string name="s_waiting">Waiting</string>
     <string name="c_volte">4G calling (VoLTE)</string>
@@ -134,9 +136,10 @@
     <string name="note_in_call">A call is in progress. Nothing was written; try again after it ends.</string>
     <string name="note_ecbm">The phone is in emergency callback mode. Nothing was written.</string>
     <string name="note_route">The change could not reach the phone\'s settings on this Android version.</string>
-    <string name="note_failed">The change could not be made, so it was cleared.</string>
+    <string name="note_failed">The change could not be made, and nothing was changed. Health has the details.</string>
     <string name="u_title">Back to stock</string>
     <string name="u_sub">Calls work on 3G/2G, as before</string>
+    <string name="u_undoing_h">Putting the carrier\'s own settings back.</string>
     <string name="u_why">Why</string>
     <string name="u_next">What next</string>
     <string name="u_next_h">Try again later, or turn off one setting at a time in SIM settings. The diagnostics report in Health shows what the network sent.</string>
@@ -145,7 +148,7 @@
     <string name="reason_ussd">The balance code did not answer</string>
     <string name="reason_deadline">The checks did not finish within 90 seconds</string>
     <string name="reason_broker">The settings could not be written</string>
-    <string name="reason_route">This Android version closed the route</string>
+    <string name="reason_stopped">Android stopped the check before it finished. Tap the notice to try again.</string>
     <string name="reason_user">You reported that something failed</string>
     <string name="reason_daily">The daily balance check failed twice, 15 minutes apart</string>
     <string name="he_checked">Checked</string>

@@ -22,6 +22,9 @@ object BrokerContract {
     const val ARG_CLEAR = "pims_clear"
     const val RESULT_ERROR = "pims_error"
 
+    /** False in a failed result when the broker stopped before its first write: nothing changed. */
+    const val RESULT_TOUCHED = "pims_touched"
+
     fun encode(r: BrokerRequest): Map<String, String> = when (r) {
         is BrokerRequest.ApplyPreset -> mapOf(ARG_SUB to r.subId.toString(), ARG_PRESET to r.presetId)
         is BrokerRequest.ApplyMask -> mapOf(ARG_SUB to r.subId.toString(), ARG_MASK to r.mask.toString())

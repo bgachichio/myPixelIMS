@@ -1,7 +1,9 @@
 package org.gachichio.pixelims
 
 import android.content.Context
+import android.os.PowerManager
 import android.os.SystemClock
+import android.telephony.TelephonyManager
 import android.util.Log
 import java.util.concurrent.Executors
 import org.gachichio.pixelims.core.ApplyEvent
@@ -12,7 +14,6 @@ import org.gachichio.pixelims.core.SafetyNet.Ims
 import org.gachichio.pixelims.core.SafetyNet.Reason
 import org.gachichio.pixelims.core.SafetyNet.Verdict
 import org.gachichio.pixelims.core.StoredApply
-import org.gachichio.pixelims.privileged.BrokerInstrumentation
 import org.gachichio.pixelims.privileged.BrokerRunner
 import org.gachichio.pixelims.privileged.IPrivilegedService
 import org.gachichio.pixelims.privileged.ShizukuGate
@@ -53,7 +54,9 @@ object Engine {
         val sim = Phone.sim(context, request.subId)
         // Without calling access the balance check cannot run, so the write would always roll back.
         if (sim == null || (sim.checkCode != null && !Phone.canCall(context))) {
-            Model.clearRun()
+            val why = if (sim == null) "SIM ${request.subId} is not active" else "no calling access"
+            Log.w(TAG, "apply skipped: $why")
+            endUnwritten(trigger, why)
             Model.refresh(context)
             return null
         }
@@ -66,45 +69,61 @@ object Engine {
         var wrote = false
         var detail = ""
         Log.i(TAG, "apply start: subId ${sim.subId}, ${request.javaClass.simpleName}, trigger $trigger")
+        // The 90 s clock runs on while a sleeping CPU stands still, so the check holds a wake lock.
         val verdict: Verdict? =
-            ShizukuGate.withService(context) { svc ->
-                Store.markOwnWrite()
-                val error = BrokerRunner.run(svc, request)
-                if (error != null) {
-                    Log.w(TAG, "broker refused: $error")
-                    detail = "broker: $error"
-                    Store.lastHelperProblem = detail
-                    if (BrokerRunner.isRouteClosed(error)) Model.markRouteClosed(true)
-                    Model.updateRun { it.copy(write = StepState.FAILED, note = error) }
-                    // The broker clears before it writes, so a late failure may have cleared a previous apply.
-                    val nothingWritten = BrokerRunner.isCallBlocked(error) || error == BrokerInstrumentation.ERR_BAD_ARGS
-                    return@withService if (nothingWritten) null else Verdict.Fail(Reason.BROKER_FAILED)
-                }
-                wrote = true
-                Model.markRouteClosed(false)
-                Store.saveStored(StoredApply(sim.subId, sim.carrierId, sim.mccMnc, request, System.currentTimeMillis()))
-                Model.updateRun { it.copy(write = StepState.PASSED, register = StepState.RUNNING) }
+            awake(context) {
+                ShizukuGate.withService(context) { svc ->
+                    Store.markOwnWrite()
+                    val result = BrokerRunner.run(svc, request)
+                    val error = result.error
+                    if (error != null) {
+                        Log.w(TAG, "broker refused (touched=${result.touched}): $error")
+                        detail = "broker: $error"
+                        Store.lastHelperProblem = detail
+                        if (BrokerRunner.isRouteClosed(error)) Model.markRouteClosed(true)
+                        // Refused before its first write: nothing changed, so there is nothing to undo.
+                        if (!result.touched) {
+                            Model.updateRun { it.copy(write = StepState.FAILED, note = error) }
+                            return@withService null
+                        }
+                        // The broker clears before it writes, so a late failure may have cleared a previous apply.
+                        wrote = true
+                        Model.updateRun { it.copy(write = StepState.FAILED) }
+                        return@withService Verdict.Fail(Reason.BROKER_FAILED)
+                    }
+                    wrote = true
+                    Model.markRouteClosed(false)
+                    // A change the app cannot remember could never be undone or re-applied, so it does not stay.
+                    if (!Store.saveStored(StoredApply(sim.subId, sim.carrierId, sim.mccMnc, request, System.currentTimeMillis()))) {
+                        return@withService Verdict.Fail(Reason.COULD_NOT_VERIFY)
+                    }
+                    Model.updateRun { it.copy(write = StepState.PASSED, register = StepState.RUNNING) }
 
-                val ims = pollIms(svc, sim.subId, t0, stopped)
-                Model.updateRun { it.copy(register = if (ims == Ims.REGISTERED) StepState.PASSED else StepState.FAILED) }
-                val ussd: Boolean? =
-                    if (ims != Ims.REGISTERED || stopped()) {
-                        null
-                    } else {
-                        val code = sim.checkCode
-                        if (code == null) {
-                            Model.updateRun { it.copy(ussd = StepState.SKIPPED) }
+                    val ims = pollIms(svc, sim.subId, t0, stopped)
+                    Model.updateRun { it.copy(register = if (ims == Ims.REGISTERED) StepState.PASSED else StepState.FAILED) }
+                    val ussd: Boolean? =
+                        if (ims != Ims.REGISTERED || stopped()) {
                             null
                         } else {
-                            Model.updateRun { it.copy(ussd = StepState.RUNNING) }
-                            val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed())) ?: false
-                            Model.updateRun { it.copy(ussd = if (answered) StepState.PASSED else StepState.FAILED) }
-                            answered
+                            val code = sim.checkCode
+                            if (code == null) {
+                                Model.updateRun { it.copy(ussd = StepState.SKIPPED) }
+                                null
+                            } else {
+                                Model.updateRun { it.copy(ussd = StepState.RUNNING) }
+                                val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed())) ?: false
+                                Model.updateRun { it.copy(ussd = if (answered) StepState.PASSED else StepState.FAILED) }
+                                answered
+                            }
                         }
+                    val v = if (stopped()) Verdict.Fail(Reason.STOPPED) else SafetyNet.verdict(ims, ussd, elapsed())
+                    // A Shizuku that falls with wireless debugging must not cost a re-apply that passed (C4-6).
+                    if (v == Verdict.Pass && trigger == Trigger.REAPPLY) {
+                        val off = runCatching { svc.debugOff() }.onFailure { Log.w(TAG, "debugOff failed", it) }.getOrNull()
+                        if (off == false) Log.w(TAG, "wireless debugging may still be on")
                     }
-                val v = if (stopped()) Verdict.Fail(Reason.DEADLINE) else SafetyNet.verdict(ims, ussd, elapsed())
-                if (v == Verdict.Pass && trigger == Trigger.REAPPLY) svc.debugOff()
-                v
+                    v
+                }
             }
 
         if (verdict == null) {
@@ -116,10 +135,7 @@ object Engine {
         val outcome = verdict ?: if (wrote) Verdict.Fail(Reason.COULD_NOT_VERIFY) else null
         Log.i(TAG, "apply outcome: $outcome after ${elapsed()} ms")
         when (outcome) {
-            null -> {
-                Notifier.cancelRun(context)
-                Model.clearRun()
-            }
+            null -> endUnwritten(trigger, detail)
 
             Verdict.Pass -> {
                 Store.addEvent(
@@ -143,13 +159,34 @@ object Engine {
 
             is Verdict.Fail -> {
                 Model.updateRun { it.copy(finished = outcome) }
-                rollback(context, sim.subId, outcome.reason, detail)
+                // A job Android stopped proved nothing wrong with the set: undo it now, keep it for the next try.
+                rollback(context, sim.subId, outcome.reason, detail, keepStored = outcome.reason == Reason.STOPPED)
                 // The Undone screen takes over and says why (mock-up screen 6).
                 Model.clearRun()
             }
         }
         Model.refresh(context)
         return outcome
+    }
+
+    private fun <T> awake(context: Context, block: () -> T): T {
+        val lock = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pims:check")
+        lock.acquire(SafetyNet.SERVICE_MAX_MS)
+        return try {
+            block()
+        } finally {
+            if (lock.isHeld) lock.release()
+        }
+    }
+
+    /**
+     * Nothing was written. A run Brian started stays on screen with the reason and an OK button,
+     * so a refused Apply never just vanishes; a background run leaves no screen behind.
+     */
+    private fun endUnwritten(trigger: Trigger, why: String) = if (trigger == Trigger.USER) {
+        Model.updateRun { it.copy(write = StepState.FAILED, note = it.note ?: why) }
+    } else {
+        Model.clearRun()
     }
 
     /** Polls IMS registration by subId every 5 s, up to 60 s, never past the deadline. */
@@ -172,30 +209,53 @@ object Engine {
     /**
      * Back to stock for one SIM: owed marker, delete the stored set, then a CLEAR through the
      * broker. A call blocks the clear; the run waits for hang-up (no wake lock) and clears within
-     * 15 s of it (F5-4). With Shizuku gone the marker stays and Brian is told how to undo by hand.
+     * one poll of it (F5-4). With Shizuku gone the marker stays and Brian is told how to undo by hand.
      */
-    fun rollback(context: Context, subId: Int, reason: Reason, detail: String = "") {
+    fun rollback(context: Context, subId: Int, reason: Reason, detail: String = "", keepStored: Boolean = false) {
         Log.w(TAG, "rollback subId $subId: $reason ${detail.ifEmpty { "" }}".trim())
+        Model.markClearing(subId, true)
+        Store.markOwed(subId)
+        if (!keepStored) Store.deleteStored(subId)
+        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name, detail))
+        if (settle(context, subId)) Notifier.rolledBack(context, subId, reason)
+    }
+
+    /** Undo on one SIM, by Brian's tap (also "Try again" on a SIM still owed): a rollback without the alert. */
+    fun undo(context: Context, subId: Int) {
+        Model.markClearing(subId, true)
         Store.markOwed(subId)
         Store.deleteStored(subId)
-        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_ROLLED_BACK, reason.name, detail))
-        if (clear(context, subId)) {
-            Log.i(TAG, "rollback subId $subId: cleared")
+        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_UNDONE, "by tap"))
+        settle(context, subId)
+    }
+
+    /** Clears a SIM the app still owes a clear (F5-5), when Shizuku is back. No new history line. */
+    fun retryOwed(context: Context) {
+        for (subId in Store.owed()) {
+            if (ShizukuGate.status(context) != ShizukuGate.Status.READY) return
+            if (Phone.sim(context, subId) == null) continue // a SIM that is out has nothing live to clear
+            Model.markClearing(subId, true)
+            settle(context, subId)
+        }
+    }
+
+    /** Runs the clear and settles the owed marker and its alarm. True when the SIM is back to stock. */
+    private fun settle(context: Context, subId: Int): Boolean {
+        val cleared =
+            try {
+                clear(context, subId)
+            } finally {
+                Model.markClearing(subId, false)
+            }
+        if (cleared) {
+            Log.i(TAG, "subId $subId: cleared")
             Store.clearOwed(subId)
-            Notifier.rolledBack(context, subId, reason)
+            if (Store.owed().isEmpty()) Notifier.cancelOwed(context)
         } else {
             Notifier.clearOwed(context)
         }
         Model.refresh(context)
-    }
-
-    /** Undo on one SIM, by Brian's tap: same path as a rollback, without the alert. */
-    fun undo(context: Context, subId: Int) {
-        Store.markOwed(subId)
-        Store.deleteStored(subId)
-        Store.addEvent(ApplyEvent(System.currentTimeMillis(), subId, Store.OUTCOME_UNDONE, "by tap"))
-        if (clear(context, subId)) Store.clearOwed(subId) else Notifier.clearOwed(context)
-        Model.refresh(context)
+        return cleared
     }
 
     /**
@@ -206,16 +266,17 @@ object Engine {
     private fun clear(context: Context, subId: Int): Boolean {
         var wait = RETRY_FIRST_MS
         repeat(RETRY_TRIES) {
-            val error = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) ?: OK }
+            val result = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) }
+            val error = result?.error
             when {
-                error == null -> {
+                result == null -> {
                     val why = ShizukuGate.lastFailure ?: "Shizuku not available"
                     Log.e(TAG, "clear owed: $why")
                     Store.lastHelperProblem = "clear: $why"
                     return false
                 }
 
-                error == OK -> return true
+                error == null -> return true
 
                 BrokerRunner.isCallBlocked(error) -> {
                     Model.refresh(context)
@@ -251,10 +312,14 @@ object Engine {
 
     /**
      * Re-applies every stored set the phone lost (reboot, phone-process restart), at most 3 times
-     * per boot per SIM. Returns true when nothing is left to do.
+     * per boot per SIM. Returns true when nothing is left to do; false leaves the tap notice up.
+     * [byTap]: Brian tapped "Turn HD calls back on", so neither the setting nor the automatic cap
+     * stands in the way of what he asked for.
      */
-    fun reapplyAll(context: Context, waitForShizuku: Boolean, stopped: () -> Boolean = { false }): Boolean {
-        if (!Store.reapply) return true
+    fun reapplyAll(context: Context, waitForShizuku: Boolean, byTap: Boolean = false, stopped: () -> Boolean = { false }): Boolean {
+        if (!Store.reapply && !byTap) return true
+        // Without the phone permission no SIM can be read or matched, and nothing is deleted.
+        if (!Phone.canReadPhone(context)) return false
         if (waitForShizuku) {
             val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
             while (ShizukuGate.status(context) != ShizukuGate.Status.READY && SystemClock.elapsedRealtime() < until) Thread.sleep(HANGUP_POLL_MS)
@@ -263,22 +328,35 @@ object Engine {
         val boot = Store.bootCount(context)
         for (stored in Store.allStored()) {
             if (stored.subId in Store.owed()) continue
-            val sim = Phone.sim(context, stored.subId)
-            if (sim == null || !sim.matches(stored)) {
-                Store.deleteStored(stored.subId) // the SIM changed: never apply a set to another SIM
+            // A SIM switched off or not yet up at boot keeps its set for when it comes back.
+            val sim = Phone.sim(context, stored.subId) ?: continue
+            if (!sim.matches(stored)) {
+                // Only a SIM that has fully loaded can prove it is another SIM.
+                if (sim.carrierId == TelephonyManager.UNKNOWN_CARRIER_ID || sim.mccMnc.isEmpty()) {
+                    allDone = false
+                    continue
+                }
+                Log.i(TAG, "subId ${sim.subId} now holds another SIM: its stored set is deleted")
+                Store.deleteStored(stored.subId) // never apply a set to another SIM
                 continue
             }
             if (Phone.overridesLive(context, stored)) continue
             val guard = Store.guard(sim.subId)
             val now = SystemClock.elapsedRealtime()
-            if (!ReapplyGuard.mayReapply(guard, boot, now)) continue
-            if (ShizukuGate.status(context) != ShizukuGate.Status.READY || Phone.inCall(context)) {
+            if (!byTap && !ReapplyGuard.mayReapply(guard, boot, now)) {
+                Log.i(TAG, "subId ${sim.subId}: automatic re-applies used up for now; the tap notice stays")
+                allDone = false
+                continue
+            }
+            // No radio, a call, or no Shizuku: wait for a better moment instead of failing the check.
+            if (ShizukuGate.status(context) != ShizukuGate.Status.READY || Phone.inCall(context) || !Phone.inService(context, sim.subId)) {
                 allDone = false
                 continue
             }
             Store.saveGuard(sim.subId, ReapplyGuard.next(guard, boot, now))
             if (stopped()) return false
-            if (apply(context, stored.request, Trigger.REAPPLY, stopped) == null) allDone = false
+            val outcome = apply(context, stored.request, Trigger.REAPPLY, stopped)
+            if (outcome == null || outcome == Verdict.Fail(Reason.STOPPED)) allDone = false
         }
         Model.refresh(context)
         return allDone
@@ -292,6 +370,8 @@ object Engine {
             val code = sim.checkCode ?: continue
             if (!Phone.overridesLive(context, stored)) continue
             if (Phone.inCall(context)) return true
+            // No answer in airplane mode or out of coverage says nothing about the settings.
+            if (!Phone.inService(context, sim.subId)) continue
             val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.USSD_TIMEOUT_MS) ?: continue
             when (SafetyNet.daily(answered, Store.dailyFailures(sim.subId))) {
                 SafetyNet.DailyAction.OK -> {
@@ -312,6 +392,4 @@ object Engine {
         }
         return retry
     }
-
-    private const val OK = "ok"
 }

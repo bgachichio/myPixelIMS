@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.provider.Settings
 import android.telecom.TelecomManager
 import android.telephony.CarrierConfigManager
+import android.telephony.ServiceState
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import java.util.concurrent.CountDownLatch
@@ -50,6 +52,19 @@ object Phone {
     }
 
     fun sim(context: Context, subId: Int): SimInfo? = sims(context).firstOrNull { it.subId == subId }
+
+    /**
+     * False in airplane mode or out of coverage. A check run there would fail for the radio's sake,
+     * not the settings', and roll back a set that works (night-time airplane mode, a basement).
+     */
+    @SuppressLint("MissingPermission")
+    fun inService(context: Context, subId: Int): Boolean {
+        if (Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1) return false
+        if (!canReadPhone(context)) return false
+        val tm = context.getSystemService(TelephonyManager::class.java).createForSubscriptionId(subId)
+        val voice = tm.getServiceState(TelephonyManager.INCLUDE_LOCATION_DATA_NONE)?.state
+        return voice == ServiceState.STATE_IN_SERVICE || tm.dataNetworkType != TelephonyManager.NETWORK_TYPE_UNKNOWN
+    }
 
     @SuppressLint("MissingPermission")
     fun inCall(context: Context): Boolean = canReadPhone(context) && context.getSystemService(TelecomManager::class.java).isInCall
@@ -111,5 +126,5 @@ object Phone {
         }
     }
 
-    fun wirelessDebuggingOn(context: Context): Boolean = android.provider.Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
+    fun wirelessDebuggingOn(context: Context): Boolean = Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
 }

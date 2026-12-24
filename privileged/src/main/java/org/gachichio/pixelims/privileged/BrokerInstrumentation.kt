@@ -13,6 +13,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
 import com.android.internal.telephony.ITelephony
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.gachichio.pixelims.core.BrokerContract
 import org.gachichio.pixelims.core.SafetyNet
@@ -31,6 +32,9 @@ class BrokerInstrumentation : Instrumentation() {
     private var args: Bundle? = null
     private val done = AtomicBoolean(false)
 
+    /** Set just before the first write: a failure before it changed nothing, so nothing needs undoing. */
+    @Volatile private var touched = false
+
     @Volatile private var automation: UiAutomation? = null
 
     override fun onCreate(arguments: Bundle?) {
@@ -47,7 +51,12 @@ class BrokerInstrumentation : Instrumentation() {
                 run(args)
             } catch (e: Exception) {
                 Log.e(TAG, "broker failed", e)
-                "route closed: ${e.javaClass.simpleName}"
+                // Only a refusal that will happen again closes the route; anything else may pass.
+                val cause = (e as? InvocationTargetException)?.targetException ?: e
+                when (cause) {
+                    is SecurityException, is NoSuchMethodException -> "route closed: ${cause.javaClass.simpleName}"
+                    else -> "broker error: ${cause.javaClass.simpleName}"
+                }
             } catch (e: LinkageError) {
                 Log.e(TAG, "hidden API missing", e)
                 "route closed: ${e.javaClass.simpleName}"
@@ -88,9 +97,14 @@ class BrokerInstrumentation : Instrumentation() {
                 Boolean::class.javaPrimitiveType
             )
         // overrideConfig merges, so every run clears this SIM first, then writes the request's keys.
+        // After the watchdog has answered, a late thread writes nothing more (the app has moved on).
+        if (done.get()) return ERR_TIMEOUT
+        touched = true
         override.invoke(ccm, request.subId, null, false)
+        if (done.get()) return ERR_TIMEOUT
         if (keys.isNotEmpty()) override.invoke(ccm, request.subId, toBundle(keys), false)
 
+        if (done.get()) return ERR_TIMEOUT
         ITelephony.Stub.asInterface(ServiceManager.getService("phone")).resetIms(slot)
         Log.i(TAG, "wrote ${keys.size} keys on subId ${request.subId}")
         return null
@@ -136,6 +150,8 @@ class BrokerInstrumentation : Instrumentation() {
             finish(Activity.RESULT_OK, results)
         } else {
             results.putString(BrokerContract.RESULT_ERROR, error)
+            // A hung run may still be inside a write, so a timeout always counts as touched.
+            results.putBoolean(BrokerContract.RESULT_TOUCHED, touched || error == ERR_TIMEOUT)
             finish(Activity.RESULT_CANCELED, results)
         }
     }

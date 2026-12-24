@@ -8,13 +8,14 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.privileged.ShizukuGate
 
 /** One SIM's place in the build sheet's M4 state machine. */
-enum class SimStatus { STOCK, APPLYING, ACTIVE, CHECKED, ROLLED_BACK, OWED, WAITING }
+enum class SimStatus { STOCK, APPLYING, ACTIVE, CHECKED, ROLLED_BACK, UNDOING, OWED, WAITING }
 
 data class Sim(val info: SimInfo, val status: SimStatus)
 
@@ -75,6 +76,13 @@ object Model {
     var loaded by mutableStateOf(false)
         private set
 
+    /** SIMs whose clear is running now: Undoing, not Owed, until the clear has had its chance. */
+    private val clearing = ConcurrentHashMap.newKeySet<Int>()
+
+    fun markClearing(subId: Int, on: Boolean) {
+        if (on) clearing.add(subId) else clearing.remove(subId)
+    }
+
     fun onMain(block: () -> Unit) = if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block).let { }
 
     /** Re-reads SIMs, Shizuku and stored state. Cheap: no shell call. */
@@ -88,6 +96,7 @@ object Model {
                 val stored = Store.stored(info.subId)?.takeIf { info.matches(it) }
                 val status =
                     when {
+                        info.subId in clearing -> SimStatus.UNDOING
                         info.subId in owed -> SimStatus.OWED
                         info.subId == running -> SimStatus.APPLYING
                         undone?.subId == info.subId -> SimStatus.ROLLED_BACK

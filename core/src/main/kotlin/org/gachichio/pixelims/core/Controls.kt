@@ -41,9 +41,6 @@ data class Selection(val toggles: Set<Toggle>, val fiveG: FiveG = FiveG.CARRIER_
 
     /** Null when every switch's parent is on; otherwise the first switch that is not allowed. */
     fun unmetDependency(): Toggle? = toggles.firstOrNull { !Controls.parentOn(it, this) }
-
-    /** Number of user-facing controls this selection changes (switches plus 5G when set). */
-    val controlCount: Int get() = toggles.size + if (fiveG == FiveG.CARRIER_DEFAULT) 0 else 1
 }
 
 object Controls {

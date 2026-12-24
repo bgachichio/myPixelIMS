@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.ReapplyGuard
@@ -29,28 +30,43 @@ object Store {
 
     private fun file(subId: Int) = File(dir, "sim-$subId")
 
-    fun stored(subId: Int): StoredApply? = file(subId).takeIf { it.exists() }?.readText()?.let(StoredApply::decode)
+    fun stored(subId: Int): StoredApply? = file(subId).takeIf { it.exists() }?.let(::read)
 
     /** Only the finished records: a half-written `.tmp` left by a crash is never read as a second set. */
-    fun allStored(): List<StoredApply> = dir.listFiles { f -> STORED_NAME.matches(f.name) }.orEmpty().mapNotNull { StoredApply.decode(it.readText()) }
+    fun allStored(): List<StoredApply> = dir.listFiles { f -> STORED_NAME.matches(f.name) }.orEmpty().mapNotNull(::read)
 
-    fun saveStored(s: StoredApply) {
-        writeAtomically(file(s.subId), s.encode())
+    /** A record that cannot be read is logged, never dropped in silence. */
+    private fun read(f: File): StoredApply? = try {
+        StoredApply.decode(f.readText()).also { if (it == null) Log.e(TAG, "unreadable record ${f.name}") }
+    } catch (e: IOException) {
+        Log.e(TAG, "could not read ${f.name}", e)
+        null
+    }
+
+    /** False when the record could not be saved: the caller must not leave the change live. */
+    fun saveStored(s: StoredApply): Boolean {
+        if (!writeAtomically(file(s.subId), s.encode())) return false
         prefs.edit().remove(KEY_CHECKED + s.subId).apply()
+        return true
     }
 
     /**
-     * Write beside, then rename over: a reader sees the old file or the new one, never half of one.
-     * A failed save is logged, never silent; the change itself stays live and the checks still run.
+     * Write beside, flush to disk, then rename over: a reader sees the old file or the new one,
+     * never half of one, even after a power cut. A failed save is logged and returns false.
      */
-    private fun writeAtomically(target: File, text: String) {
+    private fun writeAtomically(target: File, text: String): Boolean {
         val tmp = File(target.parentFile, target.name + ".tmp")
-        try {
-            tmp.writeText(text)
+        return try {
+            FileOutputStream(tmp).use {
+                it.write(text.toByteArray())
+                it.fd.sync()
+            }
             if (!tmp.renameTo(target)) throw IOException("rename failed")
+            true
         } catch (e: IOException) {
             tmp.delete()
             Log.e(TAG, "could not save ${target.name}", e)
+            false
         }
     }
 
