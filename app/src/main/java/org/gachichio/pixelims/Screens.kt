@@ -1167,7 +1167,10 @@ private fun HealthScreen(back: () -> Unit) {
             )
         }
         HealthRow(stringResource(R.string.he_rcs), stringResource(R.string.he_rcs_h), ok = null)
-        OutlinedButton(onClick = { scope.launch { preview = withContext(Dispatchers.IO) { report(ctx) } } }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        OutlinedButton(
+            onClick = { scope.launch { preview = withContext(Dispatchers.IO) { report(ctx) } } },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) {
             Text(stringResource(R.string.he_report))
         }
     }
