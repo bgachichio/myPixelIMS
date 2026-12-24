@@ -105,6 +105,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -419,11 +420,11 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
     }) {
         Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 8.dp))
         Body(stringResource(R.string.setup_sub))
-        SetupStep(1, stringResource(R.string.setup_1), stringResource(R.string.setup_1_h), installed, stringResource(R.string.setup_1_a)) {
+        SetupStep(1, stringResource(R.string.setup_1), stringResource(R.string.setup_1_h), installed, stringResource(R.string.b_missing_a)) {
             openUrl(ctx, SHIZUKU_GET)
         }
-        SetupStep(2, stringResource(R.string.setup_2), stringResource(R.string.setup_2_h), running, stringResource(R.string.setup_2_a)) { openShizuku(ctx) }
-        SetupStep(3, stringResource(R.string.setup_3), stringResource(R.string.setup_3_h), allowed, stringResource(R.string.setup_3_a)) {
+        SetupStep(2, stringResource(R.string.setup_2), stringResource(R.string.setup_2_h), running, stringResource(R.string.b_stopped_a)) { openShizuku(ctx) }
+        SetupStep(3, stringResource(R.string.setup_3), stringResource(R.string.setup_3_h), allowed, stringResource(R.string.b_perm_a)) {
             askShizuku(ctx)
         }
         SetupStep(4, stringResource(R.string.setup_4), stringResource(R.string.setup_4_h), perms, stringResource(R.string.setup_4_a)) {
@@ -452,24 +453,58 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
 @Composable
 private fun SetupStep(n: Int, title: String, hint: String, done: Boolean, action: String, onAction: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    BadgeRow(title, hint, if (done) c.primary else c.surfaceContainerHighest, top = true, below = {
+        if (!done) TextButton(onClick = onAction, modifier = Modifier.padding(top = 2.dp)) { Text(action) }
+    }) {
+        if (done) Mark(R.drawable.ic_check, stringResource(R.string.a_done), c.onPrimary) else Text("$n", fontFamily = FontFamily.Monospace)
+    }
+}
+
+/** One row of a list: a round badge, then a title over a hint (setup, applying and health). */
+@Composable
+private fun BadgeRow(
+    title: String,
+    hint: String,
+    bg: Color,
+    size: Dp = 32.dp,
+    top: Boolean = false,
+    below: @Composable () -> Unit = {},
+    badge: @Composable () -> Unit
+) {
     Card {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(32.dp).background(if (done) c.primary else c.surfaceContainerHighest, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (done) {
-                    Icon(painterResource(R.drawable.ic_check), stringResource(R.string.a_done), tint = c.onPrimary, modifier = Modifier.size(18.dp))
-                } else {
-                    Text("$n", fontFamily = FontFamily.Monospace)
-                }
-            }
+        Row(verticalAlignment = if (top) Alignment.Top else Alignment.CenterVertically) {
+            Box(Modifier.size(size).background(bg, CircleShape), contentAlignment = Alignment.Center) { badge() }
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Title(title)
                 Body(hint)
-                if (!done) TextButton(onClick = onAction, modifier = Modifier.padding(top = 2.dp)) { Text(action) }
+                below()
             }
         }
+    }
+}
+
+@Composable
+private fun Mark(icon: Int, label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResource(icon), label, tint = tint, modifier = Modifier.size(size))
+
+/** The centred top of Home, Applying and Undone: the ring, then the headline. */
+@Composable
+private fun Hero(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+
+@Composable
+private fun Headline(text: String, top: Dp = 10.dp) =
+    Text(text, style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = top))
+
+/** A bottom sheet with the app's padding; [guard] refuses taps through an overlay (T28). */
+@Composable
+private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        if (guard) FilterObscuredTouches()
+        Column(
+            Modifier.padding(horizontal = 24.dp).navigationBarsPadding().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
     }
 }
 
@@ -505,7 +540,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
             }
         } else {
             val (fg, bg) = statusColours(sim.status)
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Hero {
                 val progress =
                     when (sim.status) {
                         SimStatus.CHECKED -> 1f
@@ -521,18 +556,15 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                 Spacer(Modifier.padding(top = 12.dp))
                 // The owed tag and headline are the same words: say them once.
                 if (sim.status != SimStatus.OWED) Tag(stringResource(Text.status(sim.status)), fg, bg)
-                Text(
+                Headline(
                     stringResource(
                         when (sim.status) {
                             SimStatus.ACTIVE, SimStatus.CHECKED -> R.string.home_on
-                            SimStatus.OWED -> R.string.home_owed
+                            SimStatus.OWED -> R.string.s_owed
                             SimStatus.WAITING -> R.string.home_waiting
                             else -> R.string.home_off
                         }
-                    ),
-                    style = MaterialTheme.typography.headlineLarge,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 10.dp)
+                    )
                 )
                 Body(
                     stringResource(
@@ -615,12 +647,9 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
     if (callCheck && sim != null) CallCheckSheet(sim.info.subId) { callCheck = false }
 }
 
+/** A preset's features for Home's ready line; the USSD check is not a feature. */
 @Composable
-private fun features(s: Selection): String {
-    val parts = s.toggles.filter { it != Toggle.USSD_CS }.map { stringResource(Text.toggle(it)) } +
-        listOfNotNull(if (s.fiveG != FiveG.CARRIER_DEFAULT) stringResource(R.string.g5_short) else null)
-    return parts.joinToString(", ")
-}
+private fun features(s: Selection): String = plainWords(s.copy(toggles = s.toggles - Toggle.USSD_CS)).joinToString(", ")
 
 /** Shizuku's dialog, or Shizuku itself when the dialog cannot show (denied for good, or stopped). */
 private fun askShizuku(ctx: Context) {
@@ -654,68 +683,61 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
     val live by produceState<PersistableBundle?>(null, request) {
         value = withContext(Dispatchers.IO) { Phone.liveConfig(ctx, request.subId, *keys.keys.toTypedArray()) }
     }
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
     var technical by rememberSaveable { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
-        FilterObscuredTouches()
-        Column(
-            Modifier.padding(horizontal = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val title =
-                if (selection == null) {
-                    stringResource(R.string.r_clear_title, sim.carrier)
-                } else {
-                    pluralStringResource(R.plurals.r_title, keys.size, keys.size, sim.carrier)
-                }
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            Body(stringResource(R.string.r_sub, sim.mccMnc.take(3) + "-" + sim.mccMnc.drop(3)))
+    Sheet(onDismiss, guard = true, scroll = true) {
+        val title =
             if (selection == null) {
-                Body(stringResource(R.string.r_clear_h))
+                stringResource(R.string.r_clear_title, sim.carrier)
             } else {
-                Section(stringResource(R.string.r_on_after))
-                plainWords(selection).forEach { name ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
-                    }
+                pluralStringResource(R.plurals.r_title, keys.size, keys.size, sim.carrier)
+            }
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Body(stringResource(R.string.r_sub, sim.mccMnc.take(3) + "-" + sim.mccMnc.drop(3)))
+        if (selection == null) {
+            Body(stringResource(R.string.r_clear_h))
+        } else {
+            Section(stringResource(R.string.r_on_after))
+            plainWords(selection).forEach { name ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
                 }
             }
-            // Every key that is written stays one tap away, generated from the broker's own table (S4-9).
-            if (keys.isNotEmpty()) {
-                TextButton(onClick = { technical = !technical }) {
-                    Text(stringResource(if (technical) R.string.r_tech_hide else R.string.r_tech_show))
+        }
+        // Every key that is written stays one tap away, generated from the broker's own table (S4-9).
+        if (keys.isNotEmpty()) {
+            TextButton(onClick = { technical = !technical }) {
+                Text(stringResource(if (technical) R.string.r_tech_hide else R.string.r_tech_show))
+            }
+        }
+        if (technical) {
+            keys.forEach { (k, v) ->
+                @Suppress("DEPRECATION")
+                val before = live?.get(k)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                    Text("${show(before)} → ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(show(v), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (technical) {
-                keys.forEach { (k, v) ->
-                    @Suppress("DEPRECATION")
-                    val before = live?.get(k)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                        Text("${show(before)} → ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(show(v), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            val code = sim.checkCode
-            Card(color = MaterialTheme.colorScheme.surfaceContainer) {
-                Body(if (code != null) stringResource(R.string.r_ussd, code) else stringResource(R.string.r_no_ussd))
-                Body(stringResource(R.string.r_not_written))
-                Body(stringResource(R.string.r_112))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
-                Button(
-                    onClick = {
-                        view.buzz(HapticFeedbackConstants.CONFIRM)
-                        startApply(ctx, request)
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = 52.dp)
-                ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply)) }
-            }
+        }
+        val code = sim.checkCode
+        Card(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Body(if (code != null) stringResource(R.string.r_ussd, code) else stringResource(R.string.r_no_ussd))
+            Body(stringResource(R.string.r_not_written))
+            Body(stringResource(R.string.r_112))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
+            Button(
+                onClick = {
+                    view.buzz(HapticFeedbackConstants.CONFIRM)
+                    startApply(ctx, request)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+            ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply)) }
         }
     }
 }
@@ -795,7 +817,7 @@ private fun ApplyingScreen(run: RunState) {
             else -> Unit
         }
     }) {
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Hero {
             Ring(
                 if (passed) 0.75f else done / 4f,
                 when {
@@ -810,7 +832,7 @@ private fun ApplyingScreen(run: RunState) {
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
-            Text(
+            Headline(
                 stringResource(
                     when {
                         passed -> R.string.ap_your_turn
@@ -818,9 +840,7 @@ private fun ApplyingScreen(run: RunState) {
                         else -> R.string.ap_title
                     }
                 ),
-                style = MaterialTheme.typography.headlineLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp)
+                top = 12.dp
             )
             Body(
                 when {
@@ -839,7 +859,7 @@ private fun ApplyingScreen(run: RunState) {
             sim?.checkCode?.let { stringResource(R.string.ap_3_h, it) } ?: stringResource(R.string.ap_3_skip),
             run.ussd
         )
-        Step(4, stringResource(R.string.ap_4), stringResource(R.string.ap_4_h), if (passed) StepState.RUNNING else StepState.WAITING)
+        Step(4, stringResource(R.string.ap_your_turn), stringResource(R.string.ap_4_h), if (passed) StepState.RUNNING else StepState.WAITING)
         run.note?.let { Card(color = tones.coralC) { Body(brokerNote(it)) } }
     }
 }
@@ -864,31 +884,11 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
             StepState.RUNNING -> tones.amberC to tones.amber
             StepState.WAITING -> c.surfaceContainerHighest to c.onSurfaceVariant
         }
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(32.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
-                when (state) {
-                    StepState.PASSED, StepState.SKIPPED -> Icon(
-                        painterResource(R.drawable.ic_check),
-                        stringResource(R.string.a_done),
-                        tint = fg,
-                        modifier = Modifier.size(18.dp)
-                    )
-
-                    StepState.FAILED -> Icon(
-                        painterResource(R.drawable.ic_close),
-                        stringResource(R.string.a_failed_step),
-                        tint = fg,
-                        modifier = Modifier.size(18.dp)
-                    )
-
-                    else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
-                }
-            }
-            Column(Modifier.padding(start = 14.dp)) {
-                Title(title)
-                Body(hint)
-            }
+    BadgeRow(title, hint, bg) {
+        when (state) {
+            StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, stringResource(R.string.a_done), fg)
+            StepState.FAILED -> Mark(R.drawable.ic_close, stringResource(R.string.a_failed_step), fg)
+            else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
         }
     }
 }
@@ -897,25 +897,22 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
 @Composable
 private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        FilterObscuredTouches()
-        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.ap_your_turn), style = MaterialTheme.typography.headlineSmall)
-            Body(stringResource(R.string.ap_your_turn_h))
-            Primary(stringResource(R.string.a_all_worked)) {
-                Store.setChecked(subId)
-                Model.refreshAsync(ctx)
-                onDismiss()
-            }
-            OutlinedButton(
-                onClick = {
-                    reportFailed(ctx, subId)
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(stringResource(R.string.a_failed)) }
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Text(stringResource(R.string.a_later)) }
+    Sheet(onDismiss, guard = true) {
+        Text(stringResource(R.string.ap_your_turn), style = MaterialTheme.typography.headlineSmall)
+        Body(stringResource(R.string.ap_your_turn_h))
+        Primary(stringResource(R.string.a_all_worked)) {
+            Store.setChecked(subId)
+            Model.refreshAsync(ctx)
+            onDismiss()
         }
+        OutlinedButton(
+            onClick = {
+                reportFailed(ctx, subId)
+                onDismiss()
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) { Text(stringResource(R.string.a_failed)) }
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Text(stringResource(R.string.a_later)) }
     }
 }
 
@@ -933,7 +930,7 @@ private fun UndoneScreen(subId: Int, reason: String) {
     val (title, sub) =
         when (sim?.status) {
             SimStatus.UNDOING -> R.string.s_undoing to R.string.u_undoing_h
-            SimStatus.OWED -> R.string.home_owed to R.string.home_owed_h
+            SimStatus.OWED -> R.string.s_owed to R.string.home_owed_h
             else -> R.string.u_title to R.string.u_sub
         }
     Page(stringResource(R.string.app_name), bottom = {
@@ -942,16 +939,11 @@ private fun UndoneScreen(subId: Int, reason: String) {
             Model.refreshAsync(ctx)
         }
     }) {
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Hero {
             Ring(1f, tones.coral, pulse = false) { Icon(painterResource(R.drawable.ic_back), null, tint = tones.coral, modifier = Modifier.size(44.dp)) }
             Spacer(Modifier.padding(top = 12.dp))
             Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
-            Text(
-                stringResource(title),
-                style = MaterialTheme.typography.headlineLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 10.dp)
-            )
+            Headline(stringResource(title))
             Body(stringResource(sub), Modifier.padding(top = 4.dp), TextAlign.Center)
         }
         Card {
@@ -1147,7 +1139,7 @@ private fun HealthScreen(back: () -> Unit) {
         )
         HealthRow(
             stringResource(R.string.he_reapply),
-            stringResource(if (Store.reapply) R.string.he_reapply_on else R.string.he_reapply_off),
+            stringResource(if (Store.reapply) R.string.he_reapply_on else R.string.he_debug_off),
             ok = if (Store.reapply) true else null
         )
 
@@ -1186,21 +1178,19 @@ private fun HealthScreen(back: () -> Unit) {
         }
     }
     preview?.let { text ->
-        ModalBottomSheet(onDismissRequest = { preview = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.he_preview), style = MaterialTheme.typography.headlineSmall)
-                Body(stringResource(R.string.he_preview_h))
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                    Text(
-                        text,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(12.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())
-                    )
-                }
-                Primary(stringResource(R.string.he_save)) { save.launch("mypixelims-report.txt") }
-                Spacer(Modifier.padding(bottom = 8.dp))
+        Sheet({ preview = null }) {
+            Text(stringResource(R.string.he_preview), style = MaterialTheme.typography.headlineSmall)
+            Body(stringResource(R.string.he_preview_h))
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Text(
+                    text,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(12.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                )
             }
+            Primary(stringResource(R.string.he_save)) { save.launch("mypixelims-report.txt") }
+            Spacer(Modifier.padding(bottom = 8.dp))
         }
     }
 }
@@ -1208,24 +1198,13 @@ private fun HealthScreen(back: () -> Unit) {
 @Composable
 private fun HealthRow(title: String, hint: String, ok: Boolean?) {
     val c = MaterialTheme.colorScheme
-    val tones = LocalTones.current
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val (bg, icon) =
-                when (ok) {
-                    true -> c.primary to R.drawable.ic_check
-                    false -> tones.amber to R.drawable.ic_info
-                    null -> c.surfaceContainerHighest to R.drawable.ic_info
-                }
-            Box(Modifier.size(28.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), null, tint = if (ok == null) c.onSurfaceVariant else c.surface, modifier = Modifier.size(16.dp))
-            }
-            Column(Modifier.padding(start = 14.dp)) {
-                Title(title)
-                Body(hint)
-            }
+    val (bg, icon) =
+        when (ok) {
+            true -> c.primary to R.drawable.ic_check
+            false -> LocalTones.current.amber to R.drawable.ic_info
+            null -> c.surfaceContainerHighest to R.drawable.ic_info
         }
-    }
+    BadgeRow(title, hint, bg, size = 28.dp) { Mark(icon, null, if (ok == null) c.onSurfaceVariant else c.surface, 16.dp) }
 }
 
 /** The diagnostics report: app-side reads only, masked by pattern, previewed before it is saved (T20). */

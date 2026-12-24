@@ -230,7 +230,7 @@ class StatusTile : TileService() {
             val on = Model.sims.any { it.status == SimStatus.ACTIVE || it.status == SimStatus.CHECKED }
             qsTile?.apply {
                 state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                subtitle = getString(if (on) R.string.tile_on else R.string.tile_off)
+                subtitle = getString(if (on) R.string.tile_on else R.string.s_stock)
                 updateTile()
             }
         }

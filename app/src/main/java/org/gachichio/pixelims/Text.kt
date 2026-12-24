@@ -38,7 +38,7 @@ object Text {
         Blocked.SHIZUKU_PERMISSION -> R.string.b_perm to R.string.b_perm_a
         Blocked.CERT_MISMATCH -> R.string.b_cert to R.string.b_cert_a
         Blocked.PHONE_PERMISSION -> R.string.b_phone to R.string.b_phone_a
-        Blocked.CALL_PERMISSION -> R.string.b_call to R.string.b_call_a
+        Blocked.CALL_PERMISSION -> R.string.b_call to R.string.b_phone_a
         Blocked.ROUTE_CLOSED -> R.string.b_route to R.string.b_route_a
         Blocked.IN_CALL -> R.string.b_incall to R.string.b_incall_a
         Blocked.CLEAR_OWED -> R.string.b_owed to R.string.b_owed_a

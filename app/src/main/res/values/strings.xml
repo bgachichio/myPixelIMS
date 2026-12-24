@@ -4,7 +4,6 @@
     <string name="signoff">Made with ❤️ by Brian Gachichio</string>
     <string name="tile_label">HD calls</string>
     <string name="tile_on">4G calling on</string>
-    <string name="tile_off">Stock</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="a_back">Back</string>
@@ -24,13 +23,10 @@
     <string name="setup_sub">myPixelIMS turns on 4G and 5G calling for your SIM by changing settings in memory only. A restart clears every change; with re-apply on, it comes back once Shizuku runs, and is checked again.</string>
     <string name="setup_1">Shizuku installed</string>
     <string name="setup_1_h">Version 13.6.0 or later, from RikkaApps on GitHub</string>
-    <string name="setup_1_a">Get Shizuku</string>
     <string name="setup_2">Shizuku running</string>
     <string name="setup_2_h">Turn on \"Start on boot\" and trust your home Wi-Fi, so Shizuku starts itself after a restart. myPixelIMS turns wireless debugging off again once Shizuku is up.</string>
-    <string name="setup_2_a">Open Shizuku</string>
     <string name="setup_3">Allow myPixelIMS in Shizuku</string>
     <string name="setup_3_h">Shizuku asks once. \"Allow all the time\" gives myPixelIMS shell access; only one small part of the app ever uses it. If you denied it before, allow it in Shizuku.</string>
-    <string name="setup_3_a">Ask Shizuku</string>
     <string name="setup_4">Allow the checks and alerts</string>
     <string name="setup_4_h">Phone (to dial the free balance code), phone state (to wait for calls to end) and notifications (to warn you if a change cannot be undone)</string>
     <string name="setup_4_a">Allow</string>
@@ -44,7 +40,6 @@
     <string name="home_on_checked">Checked by you. myPixelIMS re-checks the balance code once a day.</string>
     <string name="home_off">Calls on 3G/2G</string>
     <string name="home_off_h">No HD voice; data pauses during calls.</string>
-    <string name="home_owed">Not undone yet</string>
     <string name="home_owed_h">The last change could not be cleared. Restart the phone to undo it now.</string>
     <string name="home_waiting">Waiting to turn back on</string>
     <string name="home_waiting_h">The phone lost the change (a restart or a network reset). Calls use 3G/2G until it is back.</string>
@@ -72,7 +67,6 @@
     <string name="b_phone">Phone access is off</string>
     <string name="b_phone_a">Open app settings</string>
     <string name="b_call">Calling access is off, so the balance check cannot run</string>
-    <string name="b_call_a">Open app settings</string>
     <string name="b_route">The last change could not reach the phone\'s settings. Try again, or check for an update.</string>
     <string name="b_route_a">Check for an update</string>
     <string name="b_incall">Waiting for the call to end</string>
@@ -98,7 +92,6 @@
     <string name="h_ussd">Keeps *144# and M-PESA working with 4G calling on</string>
     <string name="h_locked">Kept on with 4G calling so M-PESA keeps working</string>
     <string name="h_5g">5G NSA, the kind Kenyan networks run today</string>
-    <string name="g5_short">5G</string>
     <string name="sim_title">%1$s</string>
     <string name="sim_preset">The Kenya preset for %1$s is a safe start. Change anything below, then review.</string>
     <string name="sim_no_preset">No preset for this network. Each change is checked before it stays.</string>
@@ -127,7 +120,6 @@
     <string name="ap_3">Balance code answered</string>
     <string name="ap_3_h">%1$s replied over 3G/2G. Reply not stored</string>
     <string name="ap_3_skip">No check code for this network</string>
-    <string name="ap_4">Your turn</string>
     <string name="ap_undoing">Putting it back</string>
     <string name="ap_undoing_h">A check did not pass, so this SIM is going back to stock.</string>
     <string name="ap_4_h">One call out, one call in, one SMS, and open *334#</string>
@@ -167,7 +159,6 @@
     <string name="he_foreign_some">Found: %1$s. They can push their own settings.</string>
     <string name="he_reapply">Re-apply after restart</string>
     <string name="he_reapply_on">On: when Shizuku starts, with the checks</string>
-    <string name="he_reapply_off">Off</string>
     <string name="he_112">%1$s: emergency calling</string>
     <string name="he_112_ims">0 emergency settings written. Network route: 4G first, then 3G/2G</string>
     <string name="he_112_cs">0 emergency settings written. Network route: 3G/2G</string>
