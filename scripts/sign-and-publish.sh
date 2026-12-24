@@ -49,7 +49,8 @@ pin=$(git show "$tag:privileged/src/main/java/org/gachichio/pixelims/privileged/
 # The commit that is signed must be the one the gate passed (a merge can land untested code).
 # Every gate check, not only the build: a flagged dependency or a leaked secret also stops signing.
 for check in build osv gitleaks codeql zizmor; do
-  passed=$(gh api "repos/$REPO/commits/$commit/check-runs?check_name=$check" -q '[.check_runs[] | select(.conclusion == "success")] | length')
+  # GitHub Actions' own check runs only: another app with checks:write could post one by the same name.
+  passed=$(gh api "repos/$REPO/commits/$commit/check-runs?check_name=$check" -q '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')
   [ "${passed:-0}" -ge 1 ] || die "the gate's $check check has not passed on ${commit:0:12}"
 done
 

@@ -66,25 +66,35 @@ class ReapplyStepTest {
 class KeepStoredTest {
     private val max = Decisions.MAX_REAPPLY_FAILURES
 
+    private fun keep(automatic: Boolean = true, reason: Reason, failures: Int = 1, passedBefore: Boolean = true, transientBroker: Boolean = false) =
+        Decisions.keepStored(automatic, reason, failures, passedBefore, transientBroker)
+
     @Test fun aStoppedJobAlwaysKeepsTheSet() {
-        assertTrue(Decisions.keepStored(automatic = false, reason = Reason.STOPPED, failuresInARow = 0))
-        assertTrue(Decisions.keepStored(automatic = true, reason = Reason.STOPPED, failuresInARow = max))
+        assertTrue(keep(automatic = false, reason = Reason.STOPPED, failures = 0, passedBefore = false))
+        assertTrue(keep(reason = Reason.STOPPED, failures = max))
     }
 
     @Test fun slowImsAfterRestartKeepsTheSetUntilTheThirdFailureInARow() {
         listOf(Reason.IMS_NOT_REGISTERED, Reason.COULD_NOT_VERIFY).forEach {
-            assertTrue(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = max - 1))
-            assertFalse(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = max))
+            assertTrue(it.name, keep(reason = it, failures = max - 1))
+            assertFalse(it.name, keep(reason = it, failures = max))
         }
     }
 
-    @Test fun aFailedBalanceCheckOrBrokerFailureAlwaysDeletes() {
-        listOf(Reason.USSD_FAILED, Reason.BROKER_FAILED, Reason.DEADLINE, Reason.USER_REPORTED, Reason.DAILY_CHECK_FAILED).forEach {
-            assertFalse(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = 1))
+    @Test fun aTransientBrokerFailureKeepsTheSetAPermanentOneDeletes() {
+        assertTrue(keep(reason = Reason.BROKER_FAILED, transientBroker = true))
+        assertFalse(keep(reason = Reason.BROKER_FAILED, transientBroker = false))
+    }
+
+    @Test fun aSetThatNeverPassedIsNeverKept() = assertFalse(keep(reason = Reason.IMS_NOT_REGISTERED, passedBefore = false))
+
+    @Test fun aFailedBalanceCheckReportOrDailyFailureAlwaysDeletes() {
+        listOf(Reason.USSD_FAILED, Reason.DEADLINE, Reason.USER_REPORTED, Reason.DAILY_CHECK_FAILED).forEach {
+            assertFalse(it.name, keep(reason = it, transientBroker = true))
         }
     }
 
-    @Test fun brianOwnApplyOrTapDeletes() = assertFalse(Decisions.keepStored(automatic = false, reason = Reason.IMS_NOT_REGISTERED, failuresInARow = 0))
+    @Test fun brianOwnApplyOrTapDeletes() = assertFalse(keep(automatic = false, reason = Reason.IMS_NOT_REGISTERED, failures = 0))
 
     /** Restarts: IMS is slow twice, then registers, and the set survives with its count back at 0. */
     @Test fun restartScenarioSurvivesTwoSlowStarts() {
@@ -96,7 +106,7 @@ class KeepStoredTest {
                 fails = 0
             } else {
                 fails++
-                stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, fails)
+                stored = keep(reason = Reason.IMS_NOT_REGISTERED, failures = fails)
             }
         }
         assertTrue(stored)
@@ -111,10 +121,22 @@ class KeepStoredTest {
         while (stored) {
             restarts++
             fails++
-            stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, fails)
+            stored = keep(reason = Reason.IMS_NOT_REGISTERED, failures = fails)
         }
         assertEquals(max, restarts)
     }
+}
+
+class DailyPairTest {
+    private val hour = 60 * 60_000L
+
+    @Test fun aRecentFailureCounts() = assertEquals(1, Decisions.dailyFailuresBefore(1, 10 * hour, 10 * hour + 15 * 60_000L))
+
+    @Test fun anOldFailureIsForgotten() = assertEquals(0, Decisions.dailyFailuresBefore(1, 10 * hour, 10 * hour + Decisions.DAILY_PAIR_MS + 1))
+
+    @Test fun aClockThatWentBackForgetsIt() = assertEquals(0, Decisions.dailyFailuresBefore(1, 10 * hour, 9 * hour))
+
+    @Test fun noFailureIsNoFailure() = assertEquals(0, Decisions.dailyFailuresBefore(0, 0, 10 * hour))
 }
 
 class OwedTest {

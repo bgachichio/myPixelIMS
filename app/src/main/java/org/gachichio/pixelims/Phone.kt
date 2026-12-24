@@ -12,6 +12,7 @@ import android.telephony.CarrierConfigManager
 import android.telephony.ServiceState
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.util.Log
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.gachichio.pixelims.core.BrokerContract
@@ -99,18 +100,24 @@ object Phone {
         val latch = CountDownLatch(1)
         var answered = false
         val tm = context.getSystemService(TelephonyManager::class.java).createForSubscriptionId(subId)
-        tm.sendUssdRequest(
-            code,
-            object : TelephonyManager.UssdResponseCallback() {
-                override fun onReceiveUssdResponse(telephonyManager: TelephonyManager, request: String, response: CharSequence) {
-                    answered = true
-                    latch.countDown()
-                }
+        // Telephony can refuse the request outright (busy, a SIM change): that is "could not check", not "no answer".
+        try {
+            tm.sendUssdRequest(
+                code,
+                object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(telephonyManager: TelephonyManager, request: String, response: CharSequence) {
+                        answered = true
+                        latch.countDown()
+                    }
 
-                override fun onReceiveUssdResponseFailed(telephonyManager: TelephonyManager, request: String, failureCode: Int) = latch.countDown()
-            },
-            Handler(ussdThread.looper)
-        )
+                    override fun onReceiveUssdResponseFailed(telephonyManager: TelephonyManager, request: String, failureCode: Int) = latch.countDown()
+                },
+                Handler(ussdThread.looper)
+            )
+        } catch (e: RuntimeException) {
+            Log.w("pims.Phone", "USSD request refused", e)
+            return null
+        }
         latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         return answered
     }

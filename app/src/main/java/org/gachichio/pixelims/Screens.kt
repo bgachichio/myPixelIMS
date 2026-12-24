@@ -3,7 +3,7 @@
 package org.gachichio.pixelims
 
 import android.app.Activity
-import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -16,13 +16,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -91,20 +95,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,6 +143,7 @@ import org.gachichio.pixelims.privileged.ShizukuGate
 
 @Composable
 fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions: () -> Unit, finishSetup: () -> Unit) {
+    val context = LocalContext.current
     val run = Model.run
     val undone = Model.undone
     // The leaving screen keeps drawing its last state while it fades, instead of going blank.
@@ -140,19 +152,30 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
     undone?.let { held.undone = it }
     val key: Any =
         when {
+            // Wherever the check was started from, its screen and then its reason show at once.
             run != null && route != Route.Setup -> "run"
-            undone != null && route == Route.Home -> "undone"
+
+            undone != null && route != Route.Setup -> "undone"
+
             else -> route
         }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     // Back closes an open drawer first, instead of leaving the screen behind it.
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    // The run and Undone screens sit over the route stack: Back must not pop it unseen (or close the app).
+    // On Undone, Back is OK; on a running check it does nothing, the check carries on.
+    BackHandler(enabled = key == "undone") {
+        Store.dismissUndone()
+        Model.refreshAsync(context)
+    }
+    BackHandler(enabled = key == "run") {}
     var review by rememberSaveable(stateSaver = RequestSaver) { mutableStateOf<BrokerRequest?>(null) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = route != Route.Setup,
+        // No drawer over a check or its result: its items would change the route hidden underneath.
+        gesturesEnabled = key is Route && route != Route.Setup,
         drawerContent = {
             ModalDrawerSheet {
                 Spacer(Modifier.statusBarsPadding().padding(top = 16.dp))
@@ -367,7 +390,8 @@ fun SignOff(modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        modifier = modifier.fillMaxWidth().clickable(role = Role.Button) { openUrl(ctx, AUTHOR_URL) }.padding(8.dp)
+        // 16 + 16 dp around a 16 sp line: a 48 dp touch target.
+        modifier = modifier.fillMaxWidth().clickable(role = Role.Button) { openUrl(ctx, AUTHOR_URL) }.padding(horizontal = 8.dp, vertical = 16.dp)
     )
 }
 
@@ -376,6 +400,9 @@ fun SignOff(modifier: Modifier = Modifier) {
 private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Composable () -> Unit) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val sweep by animateFloatAsState(progress, tween(600, easing = Motion.decelerate), label = "ring")
+    val arc by animateColorAsState(colour, tween(600, easing = Motion.decelerate), label = "ringColour")
+    // A short landscape screen keeps the headline and steps in view.
+    val ring = if (LocalConfiguration.current.screenHeightDp < 480) 112.dp else 168.dp
     val scale = remember { Animatable(1f) }
     // Once, at the moment it passes: not again on every return to Home (motion table: "500 ms, once").
     var was by remember { mutableStateOf(pulse) }
@@ -388,7 +415,7 @@ private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Compos
     }
     // Read in the draw phase, so the pulse redraws one layer instead of recomposing every frame.
     Box(
-        Modifier.size(168.dp).graphicsLayer {
+        Modifier.size(ring).graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
         },
@@ -397,7 +424,7 @@ private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Compos
         Canvas(Modifier.fillMaxSize()) {
             val w = 10.dp.toPx()
             drawCircle(track, style = Stroke(w))
-            drawArc(colour, -90f, 360f * sweep, false, style = Stroke(w, cap = StrokeCap.Round))
+            drawArc(arc, -90f, 360f * sweep, false, style = Stroke(w, cap = StrokeCap.Round))
         }
         center()
     }
@@ -439,10 +466,14 @@ private fun SetupScreen(askPermissions: () -> Unit, finish: () -> Unit) {
                 askPermissions()
             }
         }
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (perms && !nm.canUseFullScreenIntent()) {
+        // Read with the rest on each return to the app, so the button goes once it is granted.
+        if (perms && !Model.fullScreenOk) {
             TextButton(onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:${ctx.packageName}".toUri()))
+                try {
+                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:${ctx.packageName}".toUri()))
+                } catch (_: ActivityNotFoundException) {
+                    openAppSettings(ctx)
+                }
             }) { Text(stringResource(R.string.setup_fsi)) }
         }
         Card(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -469,11 +500,14 @@ private fun BadgeRow(
     bg: Color,
     size: Dp = 32.dp,
     top: Boolean = false,
+    state: String? = null,
     below: @Composable () -> Unit = {},
     badge: @Composable () -> Unit
 ) {
     Card {
-        Row(verticalAlignment = if (top) Alignment.Top else Alignment.CenterVertically) {
+        // [state] is read out with the row ("In progress", "Needs attention"), so it never rests on colour alone.
+        val said = if (state == null) Modifier else Modifier.semantics(mergeDescendants = true) { stateDescription = state }
+        Row(said, verticalAlignment = if (top) Alignment.Top else Alignment.CenterVertically) {
             Box(Modifier.size(size).background(bg, CircleShape), contentAlignment = Alignment.Center) { badge() }
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Title(title)
@@ -493,19 +527,46 @@ private fun Hero(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
 
 @Composable
-private fun Headline(text: String, top: Dp = 10.dp) =
-    Text(text, style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = top))
+private fun Headline(text: String, top: Dp = 10.dp, live: Boolean = false) = Text(
+    text,
+    style = MaterialTheme.typography.headlineLarge,
+    textAlign = TextAlign.Center,
+    // [live]: TalkBack reads each change without a touch (the Applying screen's progress and result).
+    modifier = Modifier.padding(top = top).then(if (live) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+)
 
 /** A bottom sheet with the app's padding; [guard] refuses taps through an overlay (T28). */
 @Composable
-private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // A button closes the sheet with its slide-down, the same as a swipe, then dismisses it. While it
+    // slides, its buttons take no more taps, so a double tap cannot report or undo twice.
+    var closing by remember { mutableStateOf(false) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+        }
+    }
+    val inert =
+        if (!closing) {
+            Modifier
+        } else {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+            }
+        }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         if (guard) FilterObscuredTouches()
         Column(
-            Modifier.padding(horizontal = 24.dp).navigationBarsPadding().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            content = content
-        )
+            Modifier
+                .padding(horizontal = 24.dp)
+                .navigationBarsPadding()
+                .then(inert)
+                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) { content(close) }
     }
 }
 
@@ -530,7 +591,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                         selected = s == sim,
                         onClick = { current = s.info.subId },
                         shape = SegmentedButtonDefaults.itemShape(i, sims.size)
-                    ) { Text(s.info.carrier, maxLines = 1) }
+                    ) { Text(s.info.carrier, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -555,8 +616,9 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                     }
                 }
                 Spacer(Modifier.padding(top = 12.dp))
-                // The owed and undoing tags and headlines are the same words: say them once.
-                if (sim.status != SimStatus.OWED && sim.status != SimStatus.UNDOING) Tag(stringResource(Text.status(sim.status)), fg, bg)
+                // Where the headline already says the status, the tag would repeat it: say it once.
+                val saidByHeadline = setOf(SimStatus.OWED, SimStatus.UNDOING, SimStatus.CHECKED, SimStatus.WAITING)
+                if (sim.status !in saidByHeadline) Tag(stringResource(Text.status(sim.status)), fg, bg)
                 Headline(
                     stringResource(
                         when (sim.status) {
@@ -609,7 +671,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
 
                 // The clear is owed: try it again as soon as Shizuku is back, instead of only a restart.
                 SimStatus.OWED -> Primary(stringResource(R.string.home_retry_undo), enabled = Model.shizuku == ShizukuGate.Status.READY && !Model.inCall) {
-                    startUndo(ctx, sim.info.subId)
+                    startRetryOwed(ctx)
                 }
 
                 SimStatus.CHECKED ->
@@ -622,7 +684,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
             if (sim.status == SimStatus.ACTIVE || sim.status == SimStatus.CHECKED) {
                 // Undo only ever goes back to stock, so a closed route or missing calling access never blocks it.
                 val undoOk = blocked == null || blocked == Blocked.ROUTE_CLOSED || blocked == Blocked.CALL_PERMISSION
-                TextButton(onClick = { startUndo(ctx, sim.info.subId) }, enabled = undoOk, modifier = Modifier.fillMaxWidth()) {
+                // Through the review sheet, as in SIM settings: one mis-tap never drops a checked set.
+                TextButton(onClick = { review(BrokerRequest.Clear(sim.info.subId)) }, enabled = undoOk, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.home_undo))
                 }
             }
@@ -677,7 +740,7 @@ private fun blockedAction(ctx: Context, b: Blocked) {
 /** The owed card's button: try the undo again when Shizuku is up, otherwise open Shizuku first. */
 private fun retryOwedUndo(ctx: Context) {
     if (Model.shizuku != ShizukuGate.Status.READY) return openShizuku(ctx)
-    Model.sims.filter { it.status == SimStatus.OWED }.forEach { startUndo(ctx, it.info.subId) }
+    startRetryOwed(ctx)
 }
 
 private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size
@@ -697,7 +760,7 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
     }
     val view = LocalView.current
     var technical by rememberSaveable { mutableStateOf(false) }
-    Sheet(onDismiss, guard = true, scroll = true) {
+    Sheet(onDismiss, guard = true, scroll = true) { close ->
         val title =
             if (selection == null) {
                 stringResource(R.string.r_clear_title, sim.carrier)
@@ -741,12 +804,12 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
             Body(stringResource(R.string.r_112))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
+            OutlinedButton(onClick = close, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
             Button(
                 onClick = {
                     view.buzz(HapticFeedbackConstants.CONFIRM)
                     startApply(ctx, request)
-                    onDismiss()
+                    close()
                 },
                 // Never over a run or an undo already going (one in the background included). Blocked stops
                 // an Apply, never an undo (Home's rule: a closed route or no call access never blocks undo).
@@ -777,10 +840,12 @@ private fun show(v: Any?): String = when (v) {
 private fun ApplyingScreen(run: RunState) {
     val ctx = LocalContext.current
     val sim = Model.sims.firstOrNull { it.info.subId == run.subId }?.info
-    var left by remember(run.startedAt) { mutableIntStateOf(Motion.DEADLINE_S) }
+
+    fun remaining() = (Motion.DEADLINE_S - ((android.os.SystemClock.elapsedRealtime() - run.startedAt) / 1000).toInt()).coerceAtLeast(0)
+    var left by remember(run.startedAt) { mutableIntStateOf(remaining()) }
     LaunchedEffect(run.startedAt, run.finished) {
         while (run.finished == null && left > 0) {
-            left = (Motion.DEADLINE_S - ((android.os.SystemClock.elapsedRealtime() - run.startedAt) / 1000).toInt()).coerceAtLeast(0)
+            left = remaining()
             delay(1_000)
         }
     }
@@ -797,10 +862,10 @@ private fun ApplyingScreen(run: RunState) {
     Page(stringResource(R.string.app_name), bottom = {
         when {
             passed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The new state lands first, then the run screen goes: Home never shows a stale frame.
                 Primary(stringResource(R.string.a_all_worked)) {
                     Store.setChecked(run.subId)
-                    Model.clearRun()
-                    Model.refreshAsync(ctx)
+                    Model.refreshAsync(ctx) { Model.clearRun() }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
@@ -815,19 +880,13 @@ private fun ApplyingScreen(run: RunState) {
             }
 
             // A failed check is being put back to stock; the Undone screen follows when it lands.
-            failed -> Primary(stringResource(R.string.ok)) {
-                Model.clearRun()
-                Model.refreshAsync(ctx)
-            }
+            failed -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
 
             run.finished == null && run.write == StepState.FAILED && run.note != null ->
                 Primary(stringResource(R.string.ok)) { Model.clearRun() }
 
             // Past the deadline with no result (the engine is busy or failed): never leave Brian stuck here.
-            left == 0 -> Primary(stringResource(R.string.ok)) {
-                Model.clearRun()
-                Model.refreshAsync(ctx)
-            }
+            left == 0 -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
 
             else -> Unit
         }
@@ -855,7 +914,8 @@ private fun ApplyingScreen(run: RunState) {
                         else -> R.string.ap_title
                     }
                 ),
-                top = 12.dp
+                top = 12.dp,
+                live = true
             )
             Body(
                 when {
@@ -899,10 +959,22 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
             StepState.RUNNING -> tones.amberC to tones.amber
             StepState.WAITING -> c.surfaceContainerHighest to c.onSurfaceVariant
         }
-    BadgeRow(title, hint, bg) {
+    val said =
+        stringResource(
+            when (state) {
+                StepState.PASSED, StepState.SKIPPED -> R.string.a_done
+                StepState.FAILED -> R.string.a_failed_step
+                StepState.RUNNING -> R.string.a_running
+                StepState.WAITING -> R.string.a_waiting
+            }
+        )
+    BadgeRow(title, hint, bg, state = said) {
         when (state) {
-            StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, stringResource(R.string.a_done), fg)
-            StepState.FAILED -> Mark(R.drawable.ic_close, stringResource(R.string.a_failed_step), fg)
+            // The row says its state (above), so the mark itself stays silent.
+            StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, null, fg)
+
+            StepState.FAILED -> Mark(R.drawable.ic_close, null, fg)
+
             else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
         }
     }
@@ -912,22 +984,22 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
 @Composable
 private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    Sheet(onDismiss, guard = true) {
+    Sheet(onDismiss, guard = true) { close ->
         Text(stringResource(R.string.ap_your_turn), style = MaterialTheme.typography.headlineSmall)
         Body(stringResource(R.string.ap_your_turn_h))
         Primary(stringResource(R.string.a_all_worked)) {
             Store.setChecked(subId)
             Model.refreshAsync(ctx)
-            onDismiss()
+            close()
         }
         OutlinedButton(
             onClick = {
                 reportFailed(ctx, subId)
-                onDismiss()
+                close()
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) { Text(stringResource(R.string.a_failed)) }
-        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Text(stringResource(R.string.a_later)) }
+        TextButton(onClick = close, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Text(stringResource(R.string.a_later)) }
     }
 }
 
@@ -992,7 +1064,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val ctx = LocalContext.current
     val sim = Model.sims.firstOrNull { it.info.subId == subId }?.info
     if (sim == null) {
-        Page(stringResource(R.string.nav_home), onBack = back) { Body(stringResource(R.string.home_no_sim_h)) }
+        Page(stringResource(R.string.sim_none_title), onBack = back) { Body(stringResource(R.string.home_no_sim_h)) }
         return
     }
     val stored = remember(subId, Model.sims) { Store.stored(subId)?.takeIf { sim.matches(it) } }
@@ -1003,7 +1075,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val lockedUssd = preset != null
 
     Page(stringResource(R.string.sim_title, sim.carrier), onBack = back, bottom = {
-        if (changed) {
+        AnimatedVisibility(changed, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.inverseSurface) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val n = Toggle.entries.count { (it in sel.toggles) != (it in initial.toggles) } + if (sel.fiveG != initial.fiveG) 1 else 0
@@ -1142,7 +1214,7 @@ private fun HealthScreen(back: () -> Unit) {
                 ok =
                     when {
                         passed -> true
-                        last?.outcome == Store.OUTCOME_UNDONE -> null
+                        last?.outcome == Outcome.UNDONE -> null
                         else -> false
                     }
             )
@@ -1150,6 +1222,12 @@ private fun HealthScreen(back: () -> Unit) {
         sims.filter { it.status == SimStatus.ACTIVE }.forEach {
             HealthRow(stringResource(R.string.he_call_check, it.info.carrier), stringResource(R.string.he_call_check_h), ok = false)
         }
+        // The rollback alert and the owed alarm are how the app tells Brian it acted: say when they cannot reach him.
+        HealthRow(
+            stringResource(R.string.he_alerts),
+            stringResource(if (Model.alertsOn) R.string.he_alerts_on else R.string.he_alerts_off),
+            ok = Model.alertsOn
+        )
         HealthRow(
             stringResource(R.string.he_debug),
             stringResource(if (Model.debugOn) R.string.he_debug_on else R.string.he_debug_off),
@@ -1169,6 +1247,7 @@ private fun HealthScreen(back: () -> Unit) {
 
         Section(stringResource(R.string.he_not_tested))
         sims.forEach { s ->
+            var read by remember(s.info.subId, events) { mutableStateOf(false) }
             val cfg by produceState<PersistableBundle?>(null, s.info.subId, events) {
                 value =
                     withContext(Dispatchers.IO) {
@@ -1179,17 +1258,30 @@ private fun HealthScreen(back: () -> Unit) {
                             CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
                         )
                     }
+                read = true
             }
             val imsFirst = cfg?.getBoolean(CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL)
             val smsIms = cfg?.getBoolean(CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL)
             HealthRow(
                 stringResource(R.string.he_112, s.info.carrier),
-                stringResource(if (imsFirst == true) R.string.he_112_ims else R.string.he_112_cs),
+                stringResource(
+                    when (imsFirst) {
+                        null -> if (read) R.string.he_unread else R.string.he_reading
+                        true -> R.string.he_112_ims
+                        false -> R.string.he_112_cs
+                    }
+                ),
                 ok = null
             )
             HealthRow(
                 stringResource(R.string.he_sms, s.info.carrier),
-                stringResource(if (smsIms == true) R.string.he_sms_ims else R.string.he_sms_cs),
+                stringResource(
+                    when (smsIms) {
+                        null -> if (read) R.string.he_unread else R.string.he_reading
+                        true -> R.string.he_sms_ims
+                        false -> R.string.he_sms_cs
+                    }
+                ),
                 ok = null
             )
         }
@@ -1225,10 +1317,18 @@ private fun HealthRow(title: String, hint: String, ok: Boolean?) {
     val (bg, icon) =
         when (ok) {
             true -> c.primary to R.drawable.ic_check
-            false -> LocalTones.current.amber to R.drawable.ic_info
+            false -> LocalTones.current.amber to R.drawable.ic_warn
             null -> c.surfaceContainerHighest to R.drawable.ic_info
         }
-    BadgeRow(title, hint, bg, size = 28.dp) { Mark(icon, null, if (ok == null) c.onSurfaceVariant else c.surface, 16.dp) }
+    val said =
+        stringResource(
+            when (ok) {
+                true -> R.string.ok
+                false -> R.string.a_attention
+                null -> R.string.a_info
+            }
+        )
+    BadgeRow(title, hint, bg, size = 28.dp, state = said) { Mark(icon, null, if (ok == null) c.onSurfaceVariant else c.surface, 16.dp) }
 }
 
 /** The diagnostics report: app-side reads only, masked by pattern, previewed before it is saved (T20). */
@@ -1272,6 +1372,7 @@ private fun SettingsScreen(back: () -> Unit) {
                     SegmentedButton(selected = UiPrefs.theme == i, onClick = {
                         Store.theme = i
                         UiPrefs.theme = i
+                        applyNightMode(ctx, i)
                     }, shape = SegmentedButtonDefaults.itemShape(i, themes.size)) { Text(stringResource(label)) }
                 }
             }

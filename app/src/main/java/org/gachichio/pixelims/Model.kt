@@ -1,5 +1,6 @@
 package org.gachichio.pixelims
 
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import org.gachichio.pixelims.core.ApplyEvent
 import org.gachichio.pixelims.core.SafetyNet
 import org.gachichio.pixelims.privileged.ShizukuGate
@@ -72,6 +74,12 @@ object Model {
     var granted by mutableStateOf(emptySet<String>())
         private set
 
+    /** Alerts can reach Brian (notifications on, the alert channel not silenced); full-screen alerts allowed. */
+    var alertsOn by mutableStateOf(true)
+        private set
+    var fullScreenOk by mutableStateOf(true)
+        private set
+
     /** False until the first read lands; the activity holds its first frame until then. */
     var loaded by mutableStateOf(false)
         private set
@@ -85,9 +93,14 @@ object Model {
 
     fun onMain(block: () -> Unit) = if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block).let { }
 
+    /** Each read takes a number; a read that lands after a newer one is dropped (two threads refresh). */
+    private val reads = AtomicLong()
+    private var shown = 0L
+
     /** Re-reads SIMs, Shizuku and stored state. Cheap: no shell call. */
     fun refresh(context: Context) {
         val app = context.applicationContext
+        val read = reads.incrementAndGet()
         val owed = Store.owed()
         val running = run?.takeIf { it.finished == null }?.subId
         val undone = Store.pendingUndone()
@@ -112,7 +125,14 @@ object Model {
         val debug = Phone.wirelessDebuggingOn(app)
         val foreign = Phone.foreignCarrierApps(app)
         val perms = RUNTIME_PERMISSIONS.filter { Phone.granted(app, it) }.toSet()
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val alerts = nm.areNotificationsEnabled() && nm.getNotificationChannel(Notifier.CH_ALERT)?.importance != NotificationManager.IMPORTANCE_NONE
+        val fullScreen = nm.canUseFullScreenIntent()
         onMain {
+            if (read < shown) return@onMain
+            shown = read
+            alertsOn = alerts
+            fullScreenOk = fullScreen
             sims = list
             shizuku = gate
             inCall = call

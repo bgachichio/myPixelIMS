@@ -49,7 +49,7 @@ object Store {
         // The same set again (a re-apply after a restart) keeps Brian's call and SMS check; a new one asks again.
         val same = stored(s.subId)?.let { it.request == s.request && it.matches(s.subId, s.carrierId, s.mccMnc) } == true
         if (!writeAtomically(file(s.subId), s.encode())) return false
-        if (!same) prefs.edit().remove(KEY_CHECKED + s.subId).apply()
+        if (!same) prefs.edit().remove(KEY_CHECKED + s.subId).remove(KEY_VERIFIED + s.subId).apply()
         return true
     }
 
@@ -76,7 +76,7 @@ object Store {
     /** Always deleted before a clear, so a rollback can never trigger its own re-apply (S4-7). */
     fun deleteStored(subId: Int) {
         file(subId).delete()
-        prefs.edit().remove(KEY_CHECKED + subId).remove(KEY_REAPPLY_FAILS + subId).apply()
+        prefs.edit().remove(KEY_CHECKED + subId).remove(KEY_REAPPLY_FAILS + subId).remove(KEY_VERIFIED + subId).apply()
     }
 
     // ---- Brian's own call and SMS check (Active -> Checked) ----------------------------------
@@ -84,6 +84,13 @@ object Store {
     fun isChecked(subId: Int) = prefs.getBoolean(KEY_CHECKED + subId, false)
 
     fun setChecked(subId: Int) = prefs.edit().putBoolean(KEY_CHECKED + subId, true).apply()
+
+    // ---- Verified: the stored set passed its checks at least once ----------------------------
+
+    // A set saved before this flag existed counts as passed if Brian confirmed its call check.
+    fun isVerified(subId: Int) = prefs.getBoolean(KEY_VERIFIED + subId, false) || isChecked(subId)
+
+    fun setVerified(subId: Int) = prefs.edit().putBoolean(KEY_VERIFIED + subId, true).apply()
 
     // ---- Clear owed (F5-5): a clear that could not run yet; never feeds a re-apply -------------
 
@@ -113,6 +120,8 @@ object Store {
         if (sub < 0) return
         Log.w(TAG, "subId $sub: a check never finished; its write is owed a clear")
         markOwed(sub)
+        // A set that never passed is not re-applied after the clear: only a verified one comes back.
+        if (!isVerified(sub)) deleteStored(sub)
         clearInFlight()
     }
 
@@ -155,7 +164,9 @@ object Store {
 
     fun dailyFailures(subId: Int) = prefs.getInt(KEY_DAILY + subId, 0)
 
-    fun setDailyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_DAILY + subId, n).apply()
+    fun setDailyFailures(subId: Int, n: Int, atMs: Long = 0L) = prefs.edit().putInt(KEY_DAILY + subId, n).putLong(KEY_DAILY_AT + subId, atMs).apply()
+
+    fun dailyFailedAt(subId: Int) = prefs.getLong(KEY_DAILY_AT + subId, 0L)
 
     /** Automatic re-applies of a kept set that failed in a row, across restarts (Decisions.keepStored). */
     fun reapplyFailures(subId: Int) = prefs.getInt(KEY_REAPPLY_FAILS + subId, 0)
@@ -196,16 +207,12 @@ object Store {
         get() = prefs.getBoolean(KEY_SETUP, false)
         set(v) = prefs.edit().putBoolean(KEY_SETUP, v).apply()
 
-    const val OUTCOME_ACTIVE = Outcome.ACTIVE
-    const val OUTCOME_ROLLED_BACK = Outcome.ROLLED_BACK
-    const val OUTCOME_REAPPLIED = Outcome.REAPPLIED
-    const val OUTCOME_UNDONE = Outcome.UNDONE
-    const val OUTCOME_DAILY_OK = Outcome.DAILY_OK
-
     private const val TAG = "pims.Store"
     private val STORED_NAME = Regex("sim-\\d+")
 
     private const val KEY_CHECKED = "checked."
+    private const val KEY_VERIFIED = "verified."
+    private const val KEY_DAILY_AT = "daily_at."
     private const val KEY_OWED = "owed"
     private const val KEY_IN_FLIGHT = "in_flight"
     private const val KEY_HELPER_PROBLEM = "helper_problem"

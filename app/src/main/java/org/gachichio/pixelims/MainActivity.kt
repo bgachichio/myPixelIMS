@@ -1,14 +1,17 @@
 package org.gachichio.pixelims
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.ViewTreeObserver
@@ -116,16 +119,21 @@ class MainActivity : ComponentActivity() {
         // The scrims enableEdgeToEdge() uses by default, for three-button navigation.
         val NAV_LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
         val NAV_DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+        const val FIRST_FRAME_MAX_MS = 1_000L
     }
 
-    /** Keeps the system splash up until the first read lands, so Home never draws empty. */
+    /**
+     * Keeps the system splash up until the first read lands, so Home never draws empty; never past
+     * one second, so a slow binder (the phone process just after boot) cannot hold the app shut.
+     */
     private fun holdFirstFrame() {
         if (Model.loaded) return
         val content = findViewById<View>(android.R.id.content)
+        val until = SystemClock.uptimeMillis() + FIRST_FRAME_MAX_MS
         content.viewTreeObserver.addOnPreDrawListener(
             object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
-                    if (!Model.loaded) return false
+                    if (!Model.loaded && SystemClock.uptimeMillis() < until) return false
                     content.viewTreeObserver.removeOnPreDrawListener(this)
                     return true
                 }
@@ -145,10 +153,16 @@ class MainActivity : ComponentActivity() {
         Model.refreshAsync(this)
     }
 
-    /** "Tap to turn HD calls back on": the visible activity may start the foreground check. */
+    /**
+     * "Tap to turn HD calls back on": the visible activity may start the foreground check. Only
+     * through the non-exported ReapplyTap alias, which no other app can reach (an extra on the
+     * exported launcher entry would be anyone's to send).
+     */
     private fun handle(intent: Intent?) {
-        if (intent?.getBooleanExtra(Notifier.EXTRA_REAPPLY, false) == true) {
-            intent.removeExtra(Notifier.EXTRA_REAPPLY)
+        // Reopened from Recents, the task replays the tap's intent: that is not a tap.
+        val replayed = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent?.component?.className == Notifier.REAPPLY_TAP && !replayed) {
+            intent.component = ComponentName(this, MainActivity::class.java)
             Notifier.cancelTapToRestore(this)
             startReapplyByTap(this)
         }
@@ -170,6 +184,27 @@ fun startUndo(context: Context, subId: Int) {
     Model.markClearing(subId, true)
     Model.refreshAsync(context)
     VerifyService.start(context, VerifyService.ACTION_UNDO, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+}
+
+/**
+ * The splash and window background follow the in-app theme too (they read the app's night mode,
+ * not Compose): 0 auto, 1 light, 2 dark.
+ */
+fun applyNightMode(context: Context, theme: Int) {
+    val mode =
+        when (theme) {
+            1 -> UiModeManager.MODE_NIGHT_NO
+            2 -> UiModeManager.MODE_NIGHT_YES
+            else -> UiModeManager.MODE_NIGHT_AUTO
+        }
+    context.getSystemService(UiModeManager::class.java).setApplicationNightMode(mode)
+}
+
+/** "Try undoing again": retries the owed clears without deleting a set kept for its re-apply. */
+fun startRetryOwed(context: Context) {
+    Model.sims.filter { it.status == SimStatus.OWED }.forEach { Model.markClearing(it.info.subId, true) }
+    Model.refreshAsync(context)
+    VerifyService.start(context, VerifyService.ACTION_RETRY_OWED)
 }
 
 fun startReapplyByTap(context: Context) = VerifyService.start(context, VerifyService.ACTION_REAPPLY, mapOf(VerifyService.ARG_TAP to "1"))

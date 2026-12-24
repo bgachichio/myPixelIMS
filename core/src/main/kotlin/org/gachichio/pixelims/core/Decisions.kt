@@ -91,16 +91,24 @@ object Decisions {
 
     /**
      * Whether a failed check keeps the stored set. A stopped job proved nothing. An automatic
-     * re-apply of a set that already passed once keeps it when IMS was only slow to come back
-     * after a restart (not registered, or unknown), for [MAX_REAPPLY_FAILURES] failures in a row
-     * across restarts. A USSD failure is the "calls are broken" signal and always deletes, as do
-     * Brian's own Apply or tap, his report and the daily check's two failures.
+     * re-apply of a set that [passedBefore] keeps it when the failure says nothing about the set:
+     * IMS slow to come back after a restart (not registered, or unknown), or a broker failure that
+     * is [transientBroker] (a call, emergency callback mode, a hang, a lost result). That holds
+     * for [MAX_REAPPLY_FAILURES] failures in a row across restarts. A USSD failure is the "calls are
+     * broken" signal and always deletes, as do Brian's own Apply or tap, his report, the daily
+     * check's two failures, and any set that never passed its checks.
      */
-    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int): Boolean {
+    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int, passedBefore: Boolean, transientBroker: Boolean = false): Boolean {
         if (reason == Reason.STOPPED) return true
-        val slowIms = reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY
-        return automatic && slowIms && failuresInARow < MAX_REAPPLY_FAILURES
+        if (!automatic || !passedBefore || failuresInARow >= MAX_REAPPLY_FAILURES) return false
+        return reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY || (reason == Reason.BROKER_FAILED && transientBroker)
     }
+
+    /** A daily check failure older than this is not "the one before": two failures must be close together. */
+    const val DAILY_PAIR_MS = 6 * 60 * 60_000L
+
+    /** Failures that still count before today's check: the stored one only if it is recent. */
+    fun dailyFailuresBefore(stored: Int, firstFailedAtMs: Long, nowMs: Long): Int = if (stored > 0 && nowMs - firstFailedAtMs in 0..DAILY_PAIR_MS) stored else 0
 
     /** What an owed clear does now. */
     enum class OwedStep { STOP, SKIP, CLEAR }
