@@ -33,6 +33,7 @@ class PixelImsApp : Application() {
         super.onCreate()
         Store.init(this)
         Store.recoverInFlight()
+        Store.recoverUnreadable()
         applyNightMode(this, Store.theme)
         ShizukuGate.init(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
         Notifier.channels(this)
@@ -128,6 +129,7 @@ class ReapplyJob : JobService() {
     @Volatile private var current: AtomicBoolean? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (params.jobId == WATCHDOG_ID) return watchdog(params)
         val stopped = AtomicBoolean(false)
         current = stopped
         running = true
@@ -157,20 +159,50 @@ class ReapplyJob : JobService() {
         return true
     }
 
+    /**
+     * The app died mid-check (a crash or a low-memory kill), so nobody checked its write. Starting the
+     * process ran recoverInFlight, which made it an owed clear: pay it now, or say it is owed.
+     */
+    private fun watchdog(params: JobParameters): Boolean {
+        Engine.submit {
+            try {
+                // A fresh process gets Shizuku's binder a moment after it starts.
+                Engine.awaitShizuku(this, WATCHDOG_SHIZUKU_MS)
+                Engine.retryOwed(this)
+                if (Store.owed().isNotEmpty()) Notifier.clearOwed(this)
+                Model.refresh(this)
+            } finally {
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
     /** Stopped before a verdict: the running check undoes its write, keeps the set, and the notice stays. */
     override fun onStopJob(params: JobParameters): Boolean {
-        current?.set(true)
+        if (params.jobId != WATCHDOG_ID) current?.set(true)
         return false
     }
 
     companion object {
         private const val ID = 1
+        private const val WATCHDOG_ID = 4
+        private const val WATCHDOG_MS = 150_000L
+        private const val WATCHDOG_SHIZUKU_MS = 30_000L
 
         @Volatile private var running = false
 
         @Volatile private var rerun = false
 
         private fun job(context: Context) = JobInfo.Builder(ID, ComponentName(context, ReapplyJob::class.java)).setExpedited(true).build()
+
+        /** Armed while a write is unchecked; it fires only if the check never disarms it. */
+        fun armWatchdog(context: Context) {
+            val info = JobInfo.Builder(WATCHDOG_ID, ComponentName(context, ReapplyJob::class.java)).setMinimumLatency(WATCHDOG_MS).build()
+            context.getSystemService(JobScheduler::class.java).schedule(info)
+        }
+
+        fun disarmWatchdog(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(WATCHDOG_ID)
 
         fun schedule(context: Context) {
             val js = context.getSystemService(JobScheduler::class.java)

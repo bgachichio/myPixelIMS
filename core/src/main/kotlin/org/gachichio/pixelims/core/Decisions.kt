@@ -14,13 +14,22 @@ object Outcome {
     private val SUPERSEDE = setOf(ACTIVE, REAPPLIED, UNDONE)
     private val CHECKS = setOf(ACTIVE, REAPPLIED, DAILY_OK)
 
-    /** The last rollback after [seenAtMs] that no later apply or undo on the same SIM has ended. */
-    fun pendingRollback(events: List<ApplyEvent>, seenAtMs: Long): ApplyEvent? = events
-        .withIndex()
-        .lastOrNull { (i, e) ->
-            e.outcome == ROLLED_BACK && e.atMs > seenAtMs &&
-                events.drop(i + 1).none { it.subId == e.subId && it.outcome in SUPERSEDE }
-        }?.value
+    /**
+     * The last rollback after the dismissed one that no later apply or undo on the same SIM has ended.
+     * [seenAtMs] is the dismissed rollback's own time stamp: rollbacks listed after it are new, whatever
+     * the clock said. When it is not in the list (an older install stored the time of the tap), the
+     * time stamps decide.
+     */
+    fun pendingRollback(events: List<ApplyEvent>, seenAtMs: Long): ApplyEvent? {
+        val cut = events.indexOfLast { it.outcome == ROLLED_BACK && it.atMs == seenAtMs }
+        return events
+            .withIndex()
+            .lastOrNull { (i, e) ->
+                e.outcome == ROLLED_BACK &&
+                    (if (cut >= 0) i > cut else e.atMs > seenAtMs) &&
+                    events.drop(i + 1).none { it.subId == e.subId && it.outcome in SUPERSEDE }
+            }?.value
+    }
 
     /** A SIM's latest check or rollback, for Health: a pass only while nothing undid it since. */
     fun lastCheck(events: List<ApplyEvent>, subId: Int): ApplyEvent? =

@@ -48,9 +48,21 @@ object Store {
     fun saveStored(s: StoredApply): Boolean {
         // The same set again (a re-apply after a restart) keeps Brian's call and SMS check; a new one asks again.
         val same = stored(s.subId)?.let { it.request == s.request && it.matches(s.subId, s.carrierId, s.mccMnc) } == true
-        if (!writeAtomically(file(s.subId), s.encode())) return false
-        if (!same) prefs.edit().remove(KEY_CHECKED + s.subId).remove(KEY_VERIFIED + s.subId).apply()
-        return true
+        val text = s.encode()
+        // A record that would not read back (an empty MCC-MNC) would show as Stock while live: refuse it.
+        if (StoredApply.decode(text) == null) {
+            Log.e(TAG, "subId ${s.subId}: the record would not read back")
+            return false
+        }
+        if (same) return writeAtomically(file(s.subId), text)
+        // The old set's flags go before the new set lands, so a kill in between never hands them on;
+        // a write that fails leaves the old set, so its flags come back.
+        val checked = isChecked(s.subId)
+        val verified = prefs.getBoolean(KEY_VERIFIED + s.subId, false)
+        prefs.edit().remove(KEY_CHECKED + s.subId).remove(KEY_VERIFIED + s.subId).commit()
+        if (writeAtomically(file(s.subId), text)) return true
+        prefs.edit().putBoolean(KEY_CHECKED + s.subId, checked).putBoolean(KEY_VERIFIED + s.subId, verified).commit()
+        return false
     }
 
     /**
@@ -109,6 +121,20 @@ object Store {
     fun markInFlight(subId: Int) = prefs.edit().putInt(KEY_IN_FLIGHT, subId).commit()
 
     fun clearInFlight() = prefs.edit().remove(KEY_IN_FLIGHT).commit()
+
+    /**
+     * At process start: a record that no longer reads (a cut preset after an update, a damaged file)
+     * would show its SIM as Stock while its values may be live. Its SIM is owed a clear instead.
+     */
+    fun recoverUnreadable() {
+        dir.listFiles { f -> STORED_NAME.matches(f.name) }.orEmpty().forEach { f ->
+            if (read(f) != null) return@forEach
+            val sub = f.name.removePrefix("sim-").toIntOrNull() ?: return@forEach
+            Log.w(TAG, "subId $sub: unreadable record; its SIM is owed a clear")
+            markOwed(sub)
+            deleteStored(sub)
+        }
+    }
 
     /**
      * At process start: a run that never reached its verdict (the app died mid-check) left a write
@@ -185,7 +211,11 @@ object Store {
     /** The last rollback Brian has not dismissed yet, for the Undone screen. */
     fun pendingUndone(): ApplyEvent? = Outcome.pendingRollback(events(), prefs.getLong(KEY_UNDONE_SEEN, 0))
 
-    fun dismissUndone() = prefs.edit().putLong(KEY_UNDONE_SEEN, System.currentTimeMillis()).apply()
+    /** Dismisses that very rollback (by its time stamp), so a clock set back cannot keep it showing. */
+    fun dismissUndone() {
+        val shown = pendingUndone() ?: return
+        prefs.edit().putLong(KEY_UNDONE_SEEN, shown.atMs).apply()
+    }
 
     // ---- Settings ----------------------------------------------------------------------------
 

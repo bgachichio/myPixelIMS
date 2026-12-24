@@ -13,12 +13,14 @@ src_priv=privileged/src/main
 for d in "$src_app" "$src_priv" core/src; do [ -d "$d" ] || { echo "FAIL missing $d"; exit 1; }; done
 
 # T25: only :privileged references rikka.shizuku or HiddenApiBypass.
-if grep -rlE 'rikka\.shizuku|HiddenApiBypass' "$src_app" core/src | grep -q .; then
+# No pipes into grep -q: it stops at the first match, and under pipefail the writer's SIGPIPE turns a
+# large violation into a pass.
+if grep -rqE 'rikka\.shizuku|HiddenApiBypass' "$src_app" core/src; then
   bad "T25 rikka.shizuku or HiddenApiBypass referenced outside :privileged"
 else ok "T25 Shizuku and HiddenApiBypass confined to :privileged"; fi
 
 # T25: no legacy delegate fallback anywhere.
-if grep -rn 'startDelegateShellPermissionIdentity' app privileged core hidden-api-stubs --include=*.kt --include=*.java --include=*.aidl | grep -q .; then
+if grep -rq 'startDelegateShellPermissionIdentity' app privileged core hidden-api-stubs --include=*.kt --include=*.java --include=*.aidl; then
   bad "T25 startDelegateShellPermissionIdentity present"
 else ok "T25 no startDelegateShellPermissionIdentity"; fi
 
@@ -38,8 +40,8 @@ if grep -rqE '\.daemon\(false\)' "$src_priv" && ! grep -rqE '\.daemon\(true\)' "
   ok "T25 UserService daemon(false)"
 else bad "T25 daemon(false) missing in code"; fi
 
-# T38: identifier APIs are banned everywhere.
-if grep -rnE '\b(getImei|getMeid|getSubscriberId|getIccId|getSimSerialNumber|getLine1Number|getDeviceId)\b' app/src privileged/src core/src | grep -q .; then
+# T38: identifier APIs are banned everywhere, as Java getters and as Kotlin properties.
+if grep -rqE '\b(getImei|getMeid|getSubscriberId|getIccId|getSimSerialNumber|getLine1Number|getDeviceId|getPhoneNumber|getSerial)\b|\.(imei|meid|subscriberId|iccId|simSerialNumber|line1Number|deviceId)\b|ANDROID_ID' app/src privileged/src core/src; then
   bad "T38 identifier API used"
 else ok "T38 no identifier APIs"; fi
 
@@ -54,7 +56,7 @@ libs=$(sed -n '/^\[libraries\]/,/^\[/p' gradle/libs.versions.toml | grep -E '^[a
 [ "$libs" -eq 8 ] && ok "M9 8 runtime coordinates" || bad "M9 catalogue has $libs runtime coordinates (want 8)"
 
 # Manifest source: no INTERNET, SEND_SMS, QUERY_ALL_PACKAGES, cleartext.
-if grep -rhE 'permission\.(INTERNET|SEND_SMS|QUERY_ALL_PACKAGES|ACCESS_NETWORK_STATE)"' "$src_app"/AndroidManifest.xml "$src_priv"/AndroidManifest.xml | grep -q .; then
+if grep -qE 'permission\.(INTERNET|SEND_SMS|QUERY_ALL_PACKAGES|ACCESS_NETWORK_STATE)"' "$src_app"/AndroidManifest.xml "$src_priv"/AndroidManifest.xml; then
   bad "T2 banned permission in a manifest"
 else ok "T2 no banned permission in source manifests"; fi
 grep -q 'allowBackup="false"' "$src_app"/AndroidManifest.xml && ok "backup off" || bad "allowBackup is not false"
@@ -70,7 +72,7 @@ if [ "$lookups" -eq 1 ] && [ "$(echo "$inv" | grep -c .)" -ge 1 ] && [ "$(echo "
 else bad "T40 a persistent override or a user-setting call"; fi
 
 # T3: no sockets or URL connections in our code.
-if grep -rnE 'java\.net\.(Socket|ServerSocket|URL|HttpURLConnection)|DatagramSocket|LocalServerSocket' app/src privileged/src core/src | grep -q .; then
+if grep -rqE 'java\.net\.(Socket|ServerSocket|URL|HttpURLConnection|\*)|DatagramSocket|LocalServerSocket' app/src privileged/src core/src; then
   bad "T3 network or socket API in source"
 else ok "T3 no socket or URL APIs in source"; fi
 
@@ -87,15 +89,32 @@ if [ $# -ge 1 ]; then
   apk=$1
   aapt2=${AAPT2:-$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/ | sort -V | tail -1)aapt2}
   perms=$("$aapt2" dump permissions "$apk")
-  if echo "$perms" | grep -qE "INTERNET|SEND_SMS|QUERY_ALL_PACKAGES|ACCESS_NETWORK_STATE|READ_SMS|RECEIVE_SMS"; then
+  if grep -qE "INTERNET|SEND_SMS|QUERY_ALL_PACKAGES|ACCESS_NETWORK_STATE|READ_SMS|RECEIVE_SMS" <<< "$perms"; then
     bad "T2 banned permission in the APK"; echo "$perms"
   else ok "T2 APK permissions clean"; fi
-  exported=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | awk '
+  tree=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+  exported=$(awk '
     /E: (activity|activity-alias|service|receiver|provider) /{name=""; kind=$2}
     /android:name\(/{ if (name=="" && kind!="") { match($0, /"[^"]+"/); name=substr($0, RSTART+1, RLENGTH-2) } }
-    /android:exported\(.*\)=true/{ if (kind!="") { print name; kind="" } }' | sort)
+    /android:exported\(.*\)=true/{ if (kind!="") { print name; kind="" } }' <<< "$tree" | sort)
   want=$(printf '%s\n' org.gachichio.pixelims.BootReceiver org.gachichio.pixelims.MainActivity org.gachichio.pixelims.StatusTile rikka.shizuku.ShizukuProvider | sort)
   [ "$exported" = "$want" ] && ok "T15 exactly 4 exported components" || { bad "T15 exported set differs:"; echo "$exported"; }
+  # The guards that make two of them safe: only the system may hand over Shizuku's binder (else any
+  # app could pose as Shizuku) or bind the tile. Each component's own attributes sit two spaces in.
+  guards=$(awk '
+    function flush() { if (kind != "") print name, perm; kind = "" }
+    /^ *E: /{ ind = index($0, "E:")
+      if ($2 ~ /^(activity|activity-alias|service|receiver|provider)$/) { flush(); kind = $2; at = ind; name = ""; perm = "-" }
+      else if (ind <= at) flush()
+      next }
+    /^ *A: / { if (kind != "" && index($0, "A:") == at + 2) {
+      if ($0 ~ /:name\(/) { match($0, /="[^"]+"/); name = substr($0, RSTART + 2, RLENGTH - 3) }
+      if ($0 ~ /:permission\(/) { match($0, /="[^"]+"/); perm = substr($0, RSTART + 2, RLENGTH - 3) } } }
+    END { flush() }' <<< "$tree")
+  if grep -qx 'rikka.shizuku.ShizukuProvider android.permission.INTERACT_ACROSS_USERS_FULL' <<< "$guards" \
+    && grep -qx 'org.gachichio.pixelims.StatusTile android.permission.BIND_QUICK_SETTINGS_TILE' <<< "$guards"; then
+    ok "T15 Shizuku's provider and the tile keep their system-only guards"
+  else bad "T15 a guard is missing:"; echo "$guards"; fi
   # R8 cannot see the hidden watcher superclass: the broker's result method must survive by name,
   # or every Apply in the release build ends without a result.
   dex=$(unzip -p "$apk" 'classes*.dex' | tr -c '[:print:]' '\n')
