@@ -75,7 +75,9 @@ object ShizukuGate {
             try {
                 if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return Status.NOT_RUNNING
                 // A server running as anything but root or shell is not the Shizuku the app was built for.
-                if (Shizuku.getUid() != ROOT_UID && Shizuku.getUid() != SHELL_UID) return Status.CERT_MISMATCH
+                // -1: not known yet (attach still in flight, or no permission); only a known wrong uid counts.
+                val uid = Shizuku.getUid()
+                if (uid >= 0 && uid != ROOT_UID && uid != SHELL_UID) return Status.CERT_MISMATCH
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Shizuku died during the status check", e)

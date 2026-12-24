@@ -95,6 +95,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -150,8 +152,8 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
     undone?.let { held.undone = it }
     val key: Any =
         when {
+            // Wherever the check was started from, its screen and then its reason show at once.
             run != null && route != Route.Setup -> "run"
-            // Wherever the check was started from: the reason shows as soon as it lands.
             undone != null && route != Route.Setup -> "undone"
             else -> route
         }
@@ -536,12 +538,31 @@ private fun Headline(text: String, top: Dp = 10.dp, live: Boolean = false) = Tex
 private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    // A button closes the sheet with its slide-down, the same as a swipe, then dismisses it.
-    val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
+    // A button closes the sheet with its slide-down, the same as a swipe, then dismisses it. While it
+    // slides, its buttons take no more taps, so a double tap cannot report or undo twice.
+    var closing by remember { mutableStateOf(false) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+        }
+    }
+    val inert =
+        if (!closing) {
+            Modifier
+        } else {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+            }
+        }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         if (guard) FilterObscuredTouches()
         Column(
-            Modifier.padding(horizontal = 24.dp).navigationBarsPadding().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            Modifier
+                .padding(horizontal = 24.dp)
+                .navigationBarsPadding()
+                .then(inert)
+                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) { content(close) }
     }
@@ -817,6 +838,7 @@ private fun show(v: Any?): String = when (v) {
 private fun ApplyingScreen(run: RunState) {
     val ctx = LocalContext.current
     val sim = Model.sims.firstOrNull { it.info.subId == run.subId }?.info
+
     fun remaining() = (Motion.DEADLINE_S - ((android.os.SystemClock.elapsedRealtime() - run.startedAt) / 1000).toInt()).coerceAtLeast(0)
     var left by remember(run.startedAt) { mutableIntStateOf(remaining()) }
     LaunchedEffect(run.startedAt, run.finished) {
@@ -946,8 +968,9 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
         )
     BadgeRow(title, hint, bg, state = said) {
         when (state) {
-            StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, stringResource(R.string.a_done), fg)
-            StepState.FAILED -> Mark(R.drawable.ic_close, stringResource(R.string.a_failed_step), fg)
+            // The row says its state (above), so the mark itself stays silent.
+            StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, null, fg)
+            StepState.FAILED -> Mark(R.drawable.ic_close, null, fg)
             else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
         }
     }
@@ -1220,6 +1243,7 @@ private fun HealthScreen(back: () -> Unit) {
 
         Section(stringResource(R.string.he_not_tested))
         sims.forEach { s ->
+            var read by remember(s.info.subId, events) { mutableStateOf(false) }
             val cfg by produceState<PersistableBundle?>(null, s.info.subId, events) {
                 value =
                     withContext(Dispatchers.IO) {
@@ -1230,6 +1254,7 @@ private fun HealthScreen(back: () -> Unit) {
                             CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL
                         )
                     }
+                read = true
             }
             val imsFirst = cfg?.getBoolean(CarrierConfigManager.KEY_CARRIER_USE_IMS_FIRST_FOR_EMERGENCY_BOOL)
             val smsIms = cfg?.getBoolean(CarrierConfigManager.ImsSms.KEY_SMS_OVER_IMS_SUPPORTED_BOOL)
@@ -1237,7 +1262,7 @@ private fun HealthScreen(back: () -> Unit) {
                 stringResource(R.string.he_112, s.info.carrier),
                 stringResource(
                     when (imsFirst) {
-                        null -> R.string.he_reading
+                        null -> if (read) R.string.he_unread else R.string.he_reading
                         true -> R.string.he_112_ims
                         false -> R.string.he_112_cs
                     }
@@ -1248,7 +1273,7 @@ private fun HealthScreen(back: () -> Unit) {
                 stringResource(R.string.he_sms, s.info.carrier),
                 stringResource(
                     when (smsIms) {
-                        null -> R.string.he_reading
+                        null -> if (read) R.string.he_unread else R.string.he_reading
                         true -> R.string.he_sms_ims
                         false -> R.string.he_sms_cs
                     }
@@ -1291,7 +1316,14 @@ private fun HealthRow(title: String, hint: String, ok: Boolean?) {
             false -> LocalTones.current.amber to R.drawable.ic_warn
             null -> c.surfaceContainerHighest to R.drawable.ic_info
         }
-    val said = stringResource(if (ok == true) R.string.ok else if (ok == false) R.string.a_attention else R.string.a_info)
+    val said =
+        stringResource(
+            when (ok) {
+                true -> R.string.ok
+                false -> R.string.a_attention
+                null -> R.string.a_info
+            }
+        )
     BadgeRow(title, hint, bg, size = 28.dp, state = said) { Mark(icon, null, if (ok == null) c.onSurfaceVariant else c.surface, 16.dp) }
 }
 

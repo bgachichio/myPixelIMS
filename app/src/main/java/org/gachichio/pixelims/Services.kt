@@ -75,14 +75,22 @@ class VerifyService : Service() {
                     ACTION_REPORT_FAILED ->
                         args?.get(BrokerContract.ARG_SUB)?.toIntOrNull()?.let { Engine.rollback(this, it, SafetyNet.Reason.USER_REPORTED) }
 
-                    // An owed clear comes first, so a tapped re-apply never leaves one behind.
+                    // An owed clear comes first (once Shizuku is up), so a tapped re-apply never leaves one behind.
                     ACTION_REAPPLY -> {
+                        Engine.awaitShizuku(this)
                         Engine.retryOwed(this)
-                        if (!Engine.reapplyAll(this, waitForShizuku = true, byTap = args?.get(ARG_TAP) == "1")) Notifier.tapToRestore(this)
+                        if (!Engine.reapplyAll(this, waitForShizuku = false, byTap = args?.get(ARG_TAP) == "1")) Notifier.tapToRestore(this)
                     }
 
-                    // "Try undoing again": clears what is owed, and keeps a set kept for its re-apply.
-                    ACTION_RETRY_OWED -> Engine.retryOwed(this)
+                    // "Try undoing again": clears what is owed, and keeps a set kept for its re-apply. The
+                    // screen marked every owed SIM as undoing; whatever retryOwed could not reach is unmarked.
+                    ACTION_RETRY_OWED ->
+                        try {
+                            Engine.retryOwed(this)
+                        } finally {
+                            Model.sims.forEach { Model.markClearing(it.info.subId, false) }
+                            Model.refresh(this)
+                        }
                 }
             } finally {
                 if (lock.isHeld) lock.release()
@@ -138,8 +146,12 @@ class ReapplyJob : JobService() {
             } finally {
                 running = false
                 jobFinished(params, false)
-                // A change that arrived while this ran (another SIM loading) gets its own run.
-                if (rerun) schedule(this)
+                // A change that arrived while this ran (another SIM loading) gets its own run. jobFinished
+                // lands later, so this job still reads as pending: schedule over it (its work is done).
+                if (rerun) {
+                    rerun = false
+                    getSystemService(JobScheduler::class.java).schedule(job(this))
+                }
             }
         }
         return true
@@ -158,6 +170,8 @@ class ReapplyJob : JobService() {
 
         @Volatile private var rerun = false
 
+        private fun job(context: Context) = JobInfo.Builder(ID, ComponentName(context, ReapplyJob::class.java)).setExpedited(true).build()
+
         fun schedule(context: Context) {
             val js = context.getSystemService(JobScheduler::class.java)
             // Scheduling over a pending or running job would stop the check it is running; a running
@@ -166,12 +180,7 @@ class ReapplyJob : JobService() {
                 if (running) rerun = true
                 return
             }
-            val job =
-                JobInfo
-                    .Builder(ID, ComponentName(context, ReapplyJob::class.java))
-                    .setExpedited(true)
-                    .build()
-            if (js.schedule(job) != JobScheduler.RESULT_SUCCESS) {
+            if (js.schedule(job(context)) != JobScheduler.RESULT_SUCCESS) {
                 Notifier.tapToRestore(context) // refused: the notice alone, nothing written
             }
         }

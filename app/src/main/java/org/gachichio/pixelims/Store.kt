@@ -87,7 +87,8 @@ object Store {
 
     // ---- Verified: the stored set passed its checks at least once ----------------------------
 
-    fun isVerified(subId: Int) = prefs.getBoolean(KEY_VERIFIED + subId, false)
+    // A set saved before this flag existed counts as passed if Brian confirmed its call check.
+    fun isVerified(subId: Int) = prefs.getBoolean(KEY_VERIFIED + subId, false) || isChecked(subId)
 
     fun setVerified(subId: Int) = prefs.edit().putBoolean(KEY_VERIFIED + subId, true).apply()
 

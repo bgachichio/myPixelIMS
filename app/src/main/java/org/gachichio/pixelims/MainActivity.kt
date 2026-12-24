@@ -159,7 +159,9 @@ class MainActivity : ComponentActivity() {
      * exported launcher entry would be anyone's to send).
      */
     private fun handle(intent: Intent?) {
-        if (intent?.component?.className == Notifier.REAPPLY_TAP) {
+        // Reopened from Recents, the task replays the tap's intent: that is not a tap.
+        val replayed = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent?.component?.className == Notifier.REAPPLY_TAP && !replayed) {
             intent.component = ComponentName(this, MainActivity::class.java)
             Notifier.cancelTapToRestore(this)
             startReapplyByTap(this)

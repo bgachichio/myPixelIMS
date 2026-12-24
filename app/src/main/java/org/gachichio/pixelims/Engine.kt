@@ -170,12 +170,11 @@ object Engine {
                 Store.setReapplyFailures(sim.subId, 0)
                 Store.setVerified(sim.subId)
                 DailyCheckJob.schedule(context)
+                Model.updateRun { it.copy(finished = outcome) }
                 if (trigger == Trigger.REAPPLY) {
                     // Nobody started this run on screen, so it leaves no screen behind (once the new state is in).
                     Notifier.reapplied(context, sim)
                     clearAfter = true
-                } else {
-                    Model.updateRun { it.copy(finished = outcome) }
                 }
             }
 
@@ -264,6 +263,12 @@ object Engine {
     }
 
     /** Clears a SIM the app still owes a clear (F5-5), when Shizuku is back. No new history line. */
+    /** Just after boot Shizuku may still be starting: waits up to [SHIZUKU_WAIT_MS] for it. */
+    fun awaitShizuku(context: Context) {
+        val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
+        while (ShizukuGate.status(context) != ShizukuGate.Status.READY && SystemClock.elapsedRealtime() < until) Thread.sleep(HANGUP_POLL_MS)
+    }
+
     fun retryOwed(context: Context) {
         for (subId in Store.owed()) {
             // A SIM that is out has nothing live to clear; its clear waits for it.
@@ -363,10 +368,7 @@ object Engine {
         if (!Store.reapply && !byTap) return true
         // Without the phone permission no SIM can be read or matched, and nothing is deleted.
         if (!Phone.canReadPhone(context)) return false
-        if (waitForShizuku) {
-            val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
-            while (ShizukuGate.status(context) != ShizukuGate.Status.READY && SystemClock.elapsedRealtime() < until) Thread.sleep(HANGUP_POLL_MS)
-        }
+        if (waitForShizuku) awaitShizuku(context)
         var allDone = true
         var passed = false
         val boot = Store.bootCount(context)
@@ -405,7 +407,8 @@ object Engine {
                     val live = Phone.overridesLive(context, stored)
                     Store.deleteStored(stored.subId)
                     Store.addEvent(ApplyEvent(System.currentTimeMillis(), stored.subId, Outcome.UNDONE, "another SIM"))
-                    if (live) {
+                    // Without Shizuku nothing can be cleared, and a restart clears it anyway: no owed alarm.
+                    if (live && ShizukuGate.status(context) == ShizukuGate.Status.READY) {
                         Model.markClearing(stored.subId, true)
                         Store.markOwed(stored.subId)
                         if (!settle(context, stored.subId)) allDone = false

@@ -137,7 +137,7 @@
     <string name="u_next">What next</string>
     <string name="u_next_h">Try again later, or turn off one setting at a time in SIM settings. The diagnostics report in Health shows what the app read and any helper error.</string>
     <string name="reason_ims">4G calling did not register with the network</string>
-    <string name="reason_unknown">Registration could not be read, so it was treated as failed</string>
+    <string name="reason_unknown">The checks could not finish, so calls were not confirmed and it was treated as failed</string>
     <string name="reason_ussd">The balance code did not answer</string>
     <string name="reason_deadline">The checks did not finish within 90 seconds</string>
     <string name="reason_broker">The settings could not be written</string>
@@ -221,6 +221,7 @@
         <item quantity="other">Undone automatically if steps 1 to 3 do not pass within %1$d seconds</item>
     </plurals>
     <string name="he_reading">Reading…</string>
+    <string name="he_unread">Could not be read</string>
     <string name="he_alerts">Alerts</string>
     <string name="he_alerts_on">On: you hear when the app undoes a change</string>
     <string name="he_alerts_off">Off: turn on notifications for myPixelIMS, or the app cannot tell you when it undoes a change</string>
