@@ -1095,7 +1095,9 @@ private fun HealthScreen(back: () -> Unit) {
                     // A full disk or a provider that refuses says so, instead of crashing or saying nothing.
                     val saved =
                         withContext(Dispatchers.IO) {
-                            runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+                            runCatching {
+                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+                            }.getOrDefault(false)
                         }
                     toast(ctx, if (saved) R.string.he_saved else R.string.he_save_failed)
                 }
