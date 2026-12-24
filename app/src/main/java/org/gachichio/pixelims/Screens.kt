@@ -154,7 +154,9 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
         when {
             // Wherever the check was started from, its screen and then its reason show at once.
             run != null && route != Route.Setup -> "run"
+
             undone != null && route != Route.Setup -> "undone"
+
             else -> route
         }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -970,7 +972,9 @@ private fun Step(n: Int, title: String, hint: String, state: StepState) {
         when (state) {
             // The row says its state (above), so the mark itself stays silent.
             StepState.PASSED, StepState.SKIPPED -> Mark(R.drawable.ic_check, null, fg)
+
             StepState.FAILED -> Mark(R.drawable.ic_close, null, fg)
+
             else -> Text("$n", color = fg, fontFamily = FontFamily.Monospace)
         }
     }

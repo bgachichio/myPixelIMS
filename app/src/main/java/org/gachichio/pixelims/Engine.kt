@@ -262,13 +262,13 @@ object Engine {
         settle(context, subId)
     }
 
-    /** Clears a SIM the app still owes a clear (F5-5), when Shizuku is back. No new history line. */
     /** Just after boot Shizuku may still be starting: waits up to [SHIZUKU_WAIT_MS] for it. */
     fun awaitShizuku(context: Context) {
         val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
         while (ShizukuGate.status(context) != ShizukuGate.Status.READY && SystemClock.elapsedRealtime() < until) Thread.sleep(HANGUP_POLL_MS)
     }
 
+    /** Clears a SIM the app still owes a clear (F5-5), when Shizuku is back. No new history line. */
     fun retryOwed(context: Context) {
         for (subId in Store.owed()) {
             // A SIM that is out has nothing live to clear; its clear waits for it.
