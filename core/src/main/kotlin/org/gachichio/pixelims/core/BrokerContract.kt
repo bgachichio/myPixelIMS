@@ -33,14 +33,21 @@ object BrokerContract {
 
     /** Null for anything [encode] could not have produced. */
     fun parse(args: Map<String, Any?>): BrokerRequest? {
-        val sub = (args[ARG_SUB] as? String)?.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val raw = args[ARG_SUB] as? String
+        // Canonical digits only ("3", never "03" or "+3"), as encode writes them.
+        val sub = raw?.toIntOrNull()?.takeIf { it >= 0 && it.toString() == raw } ?: return null
         val rest = args.keys - ARG_SUB
         if (rest.size != 1) return null
         val value = args[rest.single()] as? String ?: return null
         return when (rest.single()) {
             ARG_PRESET -> Presets.byId(value)?.let { BrokerRequest.ApplyPreset(sub, it.id) }
-            ARG_MASK -> value.toIntOrNull()?.takeIf { Controls.decode(it) != null }?.let { BrokerRequest.ApplyMask(sub, it) }
+
+            // An empty selection is a clear, never a mask that writes nothing and always reads as live.
+            ARG_MASK ->
+                value.toIntOrNull()?.takeIf { it != 0 && it.toString() == value && Controls.decode(it) != null }?.let { BrokerRequest.ApplyMask(sub, it) }
+
             ARG_CLEAR -> if (value == "1") BrokerRequest.Clear(sub) else null
+
             else -> null
         }
     }

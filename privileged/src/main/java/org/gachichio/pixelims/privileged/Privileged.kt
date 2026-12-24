@@ -49,9 +49,10 @@ object ShizukuGate {
     fun init(appVersionCode: Int, isDebuggable: Boolean) {
         versionCode = appVersionCode
         debuggable = isDebuggable
-        // Exactly 4 prefixes (T31).
+        // Exactly 4 prefixes (T31). In this process the only hidden android.app class is the watcher stub;
+        // IActivityManager and UiAutomationConnection run in the Shizuku helper, which needs no exemption.
         HiddenApiBypass.addHiddenApiExemptions(
-            "Landroid/app/",
+            "Landroid/app/IInstrumentationWatcher",
             "Landroid/os/ServiceManager",
             "Landroid/telephony/",
             "Lcom/android/internal/telephony/"

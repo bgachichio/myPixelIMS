@@ -38,4 +38,4 @@ A "deploy" here is a signed GitHub release. Nothing runs on a server.
 
    Success: `Published v1.0.0` and a release with the signed APK and its `.sha256`.
 6. First release only: put the certificate SHA-256 it printed into the README's install section, commit, push.
-7. Install on the phone: `scripts/install-first.sh v1.0.0`.
+7. Install on the phone: `scripts/install-first.sh v1.0.0`. The T0 build is signed with the debug key, and Android will not update it with the release: restart the phone first (so no change is live), then `adb uninstall org.gachichio.pixelims` (this clears the app's saved settings), then install.
