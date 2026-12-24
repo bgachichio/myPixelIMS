@@ -62,7 +62,7 @@
     <string name="b_stopped_a">Open Shizuku</string>
     <string name="b_perm">myPixelIMS is not allowed in Shizuku</string>
     <string name="b_perm_a">Ask Shizuku</string>
-    <string name="b_cert">This Shizuku is not the one from Google Play, so myPixelIMS will not use it</string>
+    <string name="b_cert">This Shizuku is not the copy myPixelIMS was set up with, so it will not use it</string>
     <string name="b_cert_a">Report it</string>
     <string name="b_phone">Phone access is off</string>
     <string name="b_phone_a">Open app settings</string>
@@ -71,8 +71,8 @@
     <string name="b_route_a">Check for an update</string>
     <string name="b_incall">Waiting for the call to end</string>
     <string name="b_incall_a">Check again</string>
-    <string name="b_owed">A change still needs undoing. Restart the phone to clear it.</string>
-    <string name="b_owed_a">Open phone settings</string>
+    <string name="b_owed">A change still needs undoing. Try again, or restart the phone to clear it.</string>
+    <string name="b_owed_a">Try undoing again</string>
     <string name="s_stock">Stock</string>
     <string name="s_applying">Checking</string>
     <string name="s_active">Check calls</string>
@@ -149,6 +149,7 @@
     <string name="he_ims">%1$s: registration</string>
     <string name="he_last">Last check passed %1$s</string>
     <string name="he_never">No passed check yet</string>
+    <string name="he_ended">Undone or rolled back %1$s</string>
     <string name="he_call_check">%1$s: call and SMS check</string>
     <string name="he_call_check_h">Not done since the last Apply</string>
     <string name="he_debug">Wireless debugging</string>
@@ -203,7 +204,8 @@
     <string name="n_run_title">Checking HD calls</string>
     <string name="n_run_text">Undone automatically if the checks do not pass within 90 seconds</string>
     <string name="n_back_title">HD calls back on</string>
-    <string name="n_back_text">Re-applied on %1$s after restart and checked. No taps.</string>
+    <string name="n_back_text">Re-applied on %1$s and checked. No taps.</string>
+    <string name="n_undo_title">Undoing HD calls</string>
     <string name="n_tap_title">Tap to turn HD calls back on</string>
     <string name="n_tap_text">The phone lost the change. Calls use 3G/2G until you tap.</string>
     <string name="n_undone_title">HD calls undone</string>

@@ -15,6 +15,7 @@ import android.telephony.TelephonyManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.gachichio.pixelims.core.BrokerContract
+import org.gachichio.pixelims.core.Decisions
 import org.gachichio.pixelims.core.Preset
 import org.gachichio.pixelims.core.Presets
 import org.gachichio.pixelims.core.StoredApply
@@ -63,7 +64,7 @@ object Phone {
         if (!canReadPhone(context)) return false
         val tm = context.getSystemService(TelephonyManager::class.java).createForSubscriptionId(subId)
         val voice = tm.getServiceState(TelephonyManager.INCLUDE_LOCATION_DATA_NONE)?.state
-        return voice == ServiceState.STATE_IN_SERVICE || tm.dataNetworkType != TelephonyManager.NETWORK_TYPE_UNKNOWN
+        return Decisions.inService(airplane = false, voiceInService = voice == ServiceState.STATE_IN_SERVICE, dataNetworkType = tm.dataNetworkType)
     }
 
     @SuppressLint("MissingPermission")

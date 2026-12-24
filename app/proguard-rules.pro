@@ -9,6 +9,6 @@
 -dontwarn android.app.UiAutomationConnection
 -dontwarn android.os.ServiceManager
 -dontwarn com.android.internal.telephony.ITelephony**
-# The broker's result arrives through our subclass of the watcher stub, called only by the framework.
-# A rule on the stub itself did nothing (it is not part of this APK); this keeps our subclass's methods.
--keep class * extends android.app.IInstrumentationWatcher$Stub { *; }
+# The broker's result arrives through BrokerWatcher, called only by the framework's Stub.onTransact.
+# Kept by name: R8 cannot resolve the hidden superclass, so an "extends" rule matches nothing.
+-keep class org.gachichio.pixelims.privileged.BrokerWatcher { *; }
