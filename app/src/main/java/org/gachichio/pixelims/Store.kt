@@ -54,9 +54,15 @@ object Store {
             Log.e(TAG, "subId ${s.subId}: the record would not read back")
             return false
         }
-        // The old set's flags go before the new set lands, so a kill in between never hands them on.
-        if (!same) prefs.edit().remove(KEY_CHECKED + s.subId).remove(KEY_VERIFIED + s.subId).commit()
-        return writeAtomically(file(s.subId), text)
+        if (same) return writeAtomically(file(s.subId), text)
+        // The old set's flags go before the new set lands, so a kill in between never hands them on;
+        // a write that fails leaves the old set, so its flags come back.
+        val checked = isChecked(s.subId)
+        val verified = prefs.getBoolean(KEY_VERIFIED + s.subId, false)
+        prefs.edit().remove(KEY_CHECKED + s.subId).remove(KEY_VERIFIED + s.subId).commit()
+        if (writeAtomically(file(s.subId), text)) return true
+        prefs.edit().putBoolean(KEY_CHECKED + s.subId, checked).putBoolean(KEY_VERIFIED + s.subId, verified).commit()
+        return false
     }
 
     /**
@@ -117,11 +123,6 @@ object Store {
     fun clearInFlight() = prefs.edit().remove(KEY_IN_FLIGHT).commit()
 
     /**
-     * At process start: a run that never reached its verdict (the app died mid-check) left a write
-     * nobody checked. It becomes an owed clear, so the next chance clears it and a stored set is
-     * re-applied with its checks.
-     */
-    /**
      * At process start: a record that no longer reads (a cut preset after an update, a damaged file)
      * would show its SIM as Stock while its values may be live. Its SIM is owed a clear instead.
      */
@@ -135,6 +136,11 @@ object Store {
         }
     }
 
+    /**
+     * At process start: a run that never reached its verdict (the app died mid-check) left a write
+     * nobody checked. It becomes an owed clear, so the next chance clears it and a stored set is
+     * re-applied with its checks.
+     */
     fun recoverInFlight() {
         val sub = prefs.getInt(KEY_IN_FLIGHT, -1)
         if (sub < 0) return

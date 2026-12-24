@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 [ -f "$KEYSTORE" ] || die "no keystore at $KEYSTORE"
 [ "$(stat -c %a "$KEYSTORE")" = 600 ] || die "keystore must be mode 600"
 [ -f "$ALLOWED" ] || die "no allowed-signers file at $ALLOWED"
-gh attestation verify --help 2> /dev/null | grep -q -- --source-digest || die "this gh cannot check the source commit (no --source-digest); upgrade gh (DEPLOY.md)"
+grep -q -- --source-digest <<< "$(gh attestation verify --help 2>&1)" || die "this gh cannot check the source commit (no --source-digest); upgrade gh (DEPLOY.md)"
 
 git fetch -q origin main --tags
 commit=$(git rev-list -n1 "$tag")

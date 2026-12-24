@@ -202,7 +202,7 @@
     <string name="sp_copy">Copy</string>
     <string name="sp_wallet">Open wallet</string>
     <string name="sp_copy_named">Copy %1$s address</string>
-    <string name="sp_wallet_named">Open %1$s in a wallet</string>
+    <string name="sp_wallet_named">Open wallet for %1$s</string>
     <string name="sp_no_wallet">No wallet app found. Address copied.</string>
     <string name="ch_run">Checks in progress</string>
     <string name="ch_alert">Undone and action needed</string>

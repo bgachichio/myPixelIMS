@@ -903,27 +903,33 @@ private fun ApplyingScreen(run: RunState) {
                 // The new state lands first, then the run screen goes: Home never shows a stale frame.
                 Primary(stringResource(R.string.a_all_worked)) {
                     Store.setChecked(run.subId)
-                    Model.refreshAsync(ctx) { Model.clearRun() }
+                    Model.refreshAsync(ctx) { Model.clearRun(run.startedAt) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
                         onClick = {
-                            Model.clearRun()
+                            Model.clearRun(run.startedAt)
                             reportFailed(ctx, run.subId)
                         },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text(stringResource(R.string.a_failed), textAlign = TextAlign.Center) }
-                    TextButton(onClick = { Model.clearRun() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.a_later)) }
+                    TextButton(onClick = { Model.clearRun(run.startedAt) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.a_later))
+                    }
                 }
             }
 
-            unwritten -> Primary(stringResource(R.string.ok)) { Model.clearRun() }
+            // Clear, then read: the read must not see the run, or Home stays on Applying.
+            unwritten -> Primary(stringResource(R.string.ok)) {
+                Model.clearRun(run.startedAt)
+                Model.refreshAsync(ctx)
+            }
 
             // A failed check is being put back to stock; the Undone screen follows when it lands.
-            failed -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
+            failed -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun(run.startedAt) } }
 
             // Past the deadline with no result (the engine is busy or failed): never leave Brian stuck here.
-            left == 0 -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
+            left == 0 -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun(run.startedAt) } }
 
             else -> Unit
         }

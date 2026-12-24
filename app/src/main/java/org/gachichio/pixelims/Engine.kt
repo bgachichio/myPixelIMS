@@ -147,7 +147,9 @@ object Engine {
                         }
                     when {
                         stopped() -> Verdict.Fail(Reason.STOPPED)
+
                         unverifiable -> Verdict.Fail(Reason.COULD_NOT_VERIFY)
+
                         // A pass must find its own values live: a phone process that restarted mid-check
                         // registers and answers on its stock settings.
                         else -> SafetyNet.verdict(ims, ussd, elapsed()).let { v ->
@@ -254,7 +256,7 @@ object Engine {
 
     /**
      * Back to stock for one SIM: owed marker, delete the stored set, then a CLEAR through the
-     * broker. A call blocks the clear; the run waits for hang-up (no wake lock) and clears within
+     * broker. A call blocks the clear; the run waits for hang-up (under a timed wake lock) and clears within
      * one poll of it (F5-4). With Shizuku gone the marker stays and Brian is told how to undo by hand.
      */
     fun rollback(context: Context, subId: Int, reason: Reason, detail: String = "", keepStored: Boolean = false) {
@@ -276,8 +278,8 @@ object Engine {
     }
 
     /** Just after boot Shizuku may still be starting: waits up to [SHIZUKU_WAIT_MS] for it. */
-    fun awaitShizuku(context: Context) {
-        val until = SystemClock.elapsedRealtime() + SHIZUKU_WAIT_MS
+    fun awaitShizuku(context: Context, maxMs: Long = SHIZUKU_WAIT_MS) {
+        val until = SystemClock.elapsedRealtime() + maxMs
         while (ShizukuGate.status(context) != ShizukuGate.Status.READY && SystemClock.elapsedRealtime() < until) Thread.sleep(HANGUP_POLL_MS)
     }
 

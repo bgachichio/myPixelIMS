@@ -166,6 +166,8 @@ class ReapplyJob : JobService() {
     private fun watchdog(params: JobParameters): Boolean {
         Engine.submit {
             try {
+                // A fresh process gets Shizuku's binder a moment after it starts.
+                Engine.awaitShizuku(this, WATCHDOG_SHIZUKU_MS)
                 Engine.retryOwed(this)
                 if (Store.owed().isNotEmpty()) Notifier.clearOwed(this)
                 Model.refresh(this)
@@ -186,6 +188,7 @@ class ReapplyJob : JobService() {
         private const val ID = 1
         private const val WATCHDOG_ID = 4
         private const val WATCHDOG_MS = 150_000L
+        private const val WATCHDOG_SHIZUKU_MS = 30_000L
 
         @Volatile private var running = false
 
