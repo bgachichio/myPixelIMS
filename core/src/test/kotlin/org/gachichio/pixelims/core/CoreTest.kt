@@ -110,7 +110,11 @@ class BrokerContractTest {
             mapOf(s to "3", BrokerContract.ARG_CLEAR to "true"),
             mapOf(s to "3", BrokerContract.ARG_CLEAR to "1", BrokerContract.ARG_PRESET to "kenya-safaricom"),
             mapOf(s to "3", "carrier_ussd_method_int" to "0"),
-            mapOf(s to 3, BrokerContract.ARG_CLEAR to "1")
+            mapOf(s to 3, BrokerContract.ARG_CLEAR to "1"),
+            mapOf(s to "03", BrokerContract.ARG_CLEAR to "1"),
+            mapOf(s to "+3", BrokerContract.ARG_CLEAR to "1"),
+            mapOf(s to "3", BrokerContract.ARG_MASK to "0"),
+            mapOf(s to "3", BrokerContract.ARG_MASK to "+" + Controls.encode(Presets.SAFARICOM.selection))
         ).forEach { assertNull(it.toString(), BrokerContract.parse(it)) }
     }
 
@@ -127,6 +131,13 @@ class SafetyNetTest {
         SafetyNet.Verdict.Fail(SafetyNet.Reason.USSD_FAILED),
         SafetyNet.verdict(SafetyNet.Ims.REGISTERED, false, 10_000)
     )
+
+    @Test fun notRegisteredRollsBackEvenIfUssdAnswered() = assertEquals(
+        SafetyNet.Verdict.Fail(SafetyNet.Reason.IMS_NOT_REGISTERED),
+        SafetyNet.verdict(SafetyNet.Ims.NOT_REGISTERED, true, 10_000)
+    )
+
+    @Test fun deadlineBoundaryStillPasses() = assertEquals(SafetyNet.Verdict.Pass, SafetyNet.verdict(SafetyNet.Ims.REGISTERED, true, SafetyNet.DEADLINE_MS))
 
     @Test fun deadlineWins() = assertEquals(
         SafetyNet.Verdict.Fail(SafetyNet.Reason.DEADLINE),
@@ -145,6 +156,12 @@ class SafetyNetTest {
         assertEquals(SafetyNet.DailyAction.RETRY_LATER, SafetyNet.daily(false, 0))
         assertEquals(SafetyNet.DailyAction.ROLL_BACK, SafetyNet.daily(false, 1))
         assertEquals(SafetyNet.DailyAction.OK, SafetyNet.daily(true, 1))
+    }
+
+    @Test fun reapplyWaits30SecondsBetweenTries() {
+        val s = ReapplyGuard.next(null, 7, 1_000)
+        assertFalse(ReapplyGuard.mayReapply(s, 7, 1_000 + ReapplyGuard.MIN_INTERVAL_MS - 1))
+        assertTrue(ReapplyGuard.mayReapply(s, 7, 1_000 + ReapplyGuard.MIN_INTERVAL_MS))
     }
 
     @Test fun reapplyCapIsThreePerBoot() {
