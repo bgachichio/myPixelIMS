@@ -21,6 +21,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.telephony.CarrierConfigManager
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.gachichio.pixelims.core.BrokerContract
 import org.gachichio.pixelims.core.SafetyNet
@@ -32,10 +33,11 @@ class PixelImsApp : Application() {
         Store.init(this)
         ShizukuGate.init(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
         Notifier.channels(this)
-        // Shizuku arriving late (Wi-Fi joined after boot) re-applies through an expedited job (I2).
+        // Shizuku arriving late (Wi-Fi joined after boot) re-applies, and pays any owed clear,
+        // through an expedited job (I2, M4 "Owed -> Stock").
         ShizukuGate.watch {
             Model.refreshAsync(this) {
-                if (Store.reapply && Store.allStored().isNotEmpty()) ReapplyJob.schedule(this)
+                if (Store.owed().isNotEmpty() || (Store.reapply && Store.allStored().isNotEmpty())) ReapplyJob.schedule(this)
             }
         }
     }
@@ -69,7 +71,8 @@ class VerifyService : Service() {
                     ACTION_REPORT_FAILED ->
                         args?.get(BrokerContract.ARG_SUB)?.toIntOrNull()?.let { Engine.rollback(this, it, SafetyNet.Reason.USER_REPORTED) }
 
-                    ACTION_REAPPLY -> if (!Engine.reapplyAll(this, waitForShizuku = true)) Notifier.tapToRestore(this)
+                    ACTION_REAPPLY ->
+                        if (!Engine.reapplyAll(this, waitForShizuku = true, byTap = args?.get(ARG_TAP) == "1")) Notifier.tapToRestore(this)
                 }
             } finally {
                 if (lock.isHeld) lock.release()
@@ -86,6 +89,9 @@ class VerifyService : Service() {
         const val ACTION_REPORT_FAILED = "org.gachichio.pixelims.REPORT_FAILED"
         const val ACTION_REAPPLY = "org.gachichio.pixelims.REAPPLY"
 
+        /** On ACTION_REAPPLY: Brian asked for it, by the Home button or the notice. */
+        const val ARG_TAP = "pims_tap"
+
         fun start(context: Context, action: String, args: Map<String, String> = emptyMap()) {
             val i = Intent(context, VerifyService::class.java).setAction(action)
             args.forEach { (k, v) -> i.putExtra(k, v) }
@@ -99,28 +105,33 @@ class VerifyService : Service() {
  * nothing when every stored set is already live, so a cold start never flashes a notice.
  */
 class ReapplyJob : JobService() {
-    /** Set by onStopJob. Read only by this job's own run, so a run Brian started is never cut short. */
-    @Volatile private var stopped = false
+    /** The running run's own stop flag, set by onStopJob, so a later run never inherits it. */
+    @Volatile private var current: AtomicBoolean? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stopped = false
+        val stopped = AtomicBoolean(false)
+        current = stopped
         Engine.submit {
-            // A job stopped while it queued behind another run does nothing.
-            if (stopped || !Engine.needsReapply(this)) {
+            try {
+                // A job stopped while it queued behind another run does nothing.
+                if (stopped.get()) return@submit
+                Engine.retryOwed(this)
+                if (!Engine.needsReapply(this)) return@submit
+                Notifier.tapToRestore(this)
+                val done = Engine.reapplyAll(this, waitForShizuku = false) { stopped.get() }
+                if (done && Store.allStored().all { s -> Phone.sim(this, s.subId) == null || Phone.overridesLive(this, s) }) {
+                    Notifier.cancelTapToRestore(this)
+                }
+            } finally {
                 jobFinished(params, false)
-                return@submit
             }
-            Notifier.tapToRestore(this)
-            val done = Engine.reapplyAll(this, waitForShizuku = false) { stopped }
-            if (done && Store.allStored().all { s -> Phone.overridesLive(this, s) }) Notifier.cancelTapToRestore(this)
-            jobFinished(params, false)
         }
         return true
     }
 
-    /** Stopped before a verdict: the running check aborts into its rollback, and the notice stays. */
+    /** Stopped before a verdict: the running check undoes its write, keeps the set, and the notice stays. */
     override fun onStopJob(params: JobParameters): Boolean {
-        stopped = true
+        current?.set(true)
         return false
     }
 
@@ -128,12 +139,15 @@ class ReapplyJob : JobService() {
         private const val ID = 1
 
         fun schedule(context: Context) {
+            val js = context.getSystemService(JobScheduler::class.java)
+            // Scheduling over a pending or running job would stop the check it is running.
+            if (js.getPendingJob(ID) != null) return
             val job =
                 JobInfo
                     .Builder(ID, ComponentName(context, ReapplyJob::class.java))
                     .setExpedited(true)
                     .build()
-            if (context.getSystemService(JobScheduler::class.java).schedule(job) != JobScheduler.RESULT_SUCCESS) {
+            if (js.schedule(job) != JobScheduler.RESULT_SUCCESS) {
                 Notifier.tapToRestore(context) // refused: the notice alone, nothing written
             }
         }
@@ -144,9 +158,11 @@ class ReapplyJob : JobService() {
 class DailyCheckJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Engine.submit {
-            val retry = Engine.dailyCheck(this)
-            if (retry) scheduleRetry(this)
-            jobFinished(params, false)
+            try {
+                if (Engine.dailyCheck(this)) scheduleRetry(this)
+            } finally {
+                jobFinished(params, false)
+            }
         }
         return true
     }
@@ -231,6 +247,7 @@ object Notifier {
     private const val TAP_ID = 11
     private const val ALERT_ID = 12
     private const val STATUS_ID = 13
+    private const val OWED_ID = 14
     private const val CH_RUN = "run"
     private const val CH_ALERT = "alerts"
     private const val CH_STATUS = "status"
@@ -271,8 +288,6 @@ object Notifier {
     fun running(context: Context): Notification =
         base(context, CH_RUN, R.string.n_run_title, context.getString(R.string.n_run_text)).setOngoing(true).setAutoCancel(false).build()
 
-    fun cancelRun(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(RUN_ID)
-
     fun reapplied(context: Context, sim: SimInfo) =
         post(context, STATUS_ID, base(context, CH_STATUS, R.string.n_back_title, context.getString(R.string.n_back_text, sim.carrier)).build())
 
@@ -295,15 +310,21 @@ object Notifier {
         )
     }
 
-    /** Shizuku gone when a clear was due: full-screen alert where allowed, else a high-priority one. */
+    /**
+     * A clear could not run: full-screen alert where allowed, else a high-priority one. Its own id,
+     * so another SIM's "undone" alert never hides it; it rings once and goes when the clear lands.
+     */
     fun clearOwed(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         val b =
             base(context, CH_ALERT, R.string.n_owed_title, context.getString(R.string.n_owed_text))
                 .setOngoing(true)
                 .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_ALARM)
         if (nm.canUseFullScreenIntent()) b.setFullScreenIntent(open(context), true)
-        post(context, ALERT_ID, b.build())
+        post(context, OWED_ID, b.build())
     }
+
+    fun cancelOwed(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(OWED_ID)
 }

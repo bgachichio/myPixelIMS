@@ -8,7 +8,6 @@ object SafetyNet {
     const val USSD_TIMEOUT_MS = 20_000L
     const val BROKER_MAX_MS = 10_000L
     const val SERVICE_MAX_MS = 120_000L
-    const val HANGUP_GRACE_MS = 15_000L
     const val OWN_WRITE_QUIET_MS = 30_000L
     const val DAILY_RETRY_MS = 15 * 60_000L
 
@@ -20,7 +19,7 @@ object SafetyNet {
         USSD_FAILED,
         DEADLINE,
         BROKER_FAILED,
-        ROUTE_CLOSED,
+        STOPPED,
         USER_REPORTED,
         DAILY_CHECK_FAILED
     }

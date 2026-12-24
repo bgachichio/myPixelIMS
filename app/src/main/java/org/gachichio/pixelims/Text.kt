@@ -11,7 +11,7 @@ object Text {
         Reason.USSD_FAILED -> R.string.reason_ussd
         Reason.DEADLINE -> R.string.reason_deadline
         Reason.BROKER_FAILED -> R.string.reason_broker
-        Reason.ROUTE_CLOSED -> R.string.reason_route
+        Reason.STOPPED -> R.string.reason_stopped
         Reason.USER_REPORTED -> R.string.reason_user
         Reason.DAILY_CHECK_FAILED -> R.string.reason_daily
     }
@@ -50,6 +50,7 @@ object Text {
         SimStatus.ACTIVE -> R.string.s_active
         SimStatus.CHECKED -> R.string.s_checked
         SimStatus.ROLLED_BACK -> R.string.s_undone
+        SimStatus.UNDOING -> R.string.s_undoing
         SimStatus.OWED -> R.string.s_owed
         SimStatus.WAITING -> R.string.s_waiting
     }

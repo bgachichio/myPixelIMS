@@ -83,7 +83,8 @@ class MainActivity : ComponentActivity() {
             PimsTheme(UiPrefs.theme, UiPrefs.fontScale) { AppRoot() }
         }
         holdFirstFrame()
-        handle(intent)
+        // After process death Android re-delivers the first intent; its tap was already handled.
+        if (savedInstanceState == null) handle(intent)
     }
 
     private companion object {
@@ -124,18 +125,29 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(Notifier.EXTRA_REAPPLY, false) == true) {
             intent.removeExtra(Notifier.EXTRA_REAPPLY)
             Notifier.cancelTapToRestore(this)
-            VerifyService.start(this, VerifyService.ACTION_REAPPLY)
+            startReapplyByTap(this)
         }
     }
 }
 
-/** Starts a check run for [request] in the foreground service and shows the Applying screen at once. */
+/**
+ * Starts a check run for [request] in the foreground service and shows the Applying screen at once.
+ * "Undo all" and an all-off selection are a clear: that is an undo, with nothing to check or store.
+ */
 fun startApply(context: Context, request: BrokerRequest) {
+    if (request is BrokerRequest.Clear) return startUndo(context, request.subId)
     Model.startRun(request.subId)
     VerifyService.start(context, VerifyService.ACTION_APPLY, BrokerContract.encode(request))
 }
 
-fun startUndo(context: Context, subId: Int) = VerifyService.start(context, VerifyService.ACTION_UNDO, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+/** Undo now shows as Undoing at once, so a second tap has nothing to press. */
+fun startUndo(context: Context, subId: Int) {
+    Model.markClearing(subId, true)
+    Model.refreshAsync(context)
+    VerifyService.start(context, VerifyService.ACTION_UNDO, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+}
+
+fun startReapplyByTap(context: Context) = VerifyService.start(context, VerifyService.ACTION_REAPPLY, mapOf(VerifyService.ARG_TAP to "1"))
 
 fun reportFailed(context: Context, subId: Int) =
     VerifyService.start(context, VerifyService.ACTION_REPORT_FAILED, mapOf(BrokerContract.ARG_SUB to subId.toString()))

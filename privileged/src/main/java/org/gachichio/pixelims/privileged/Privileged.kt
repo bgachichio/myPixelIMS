@@ -141,9 +141,10 @@ object ShizukuGate {
      * bind straight after (a rollback's clear) gets a fresh helper instead of losing its answer.
      */
     fun <T> withService(context: Context, block: (IPrivilegedService) -> T): T? {
-        val status = status(context)
-        if (status != Status.READY) return fail("Shizuku is $status")
         repeat(BIND_TRIES) { attempt ->
+            // Checked before every try: a Shizuku that died during the first wait is not tried again.
+            val status = status(context)
+            if (status != Status.READY) return fail("Shizuku is $status")
             when (val bound = bindOnce(context, block)) {
                 is Bound.Done -> {
                     lastFailure = null
@@ -152,7 +153,11 @@ object ShizukuGate {
 
                 is Bound.Failed -> return fail(bound.why)
 
-                Bound.TimedOut -> Log.w(TAG, "helper did not answer within ${BIND_TIMEOUT_MS / 1000} s (try ${attempt + 1} of $BIND_TRIES)")
+                Bound.TimedOut -> {
+                    Log.w(TAG, "helper did not answer within ${BIND_TIMEOUT_MS / 1000} s (try ${attempt + 1} of $BIND_TRIES)")
+                    // The silent helper's binder never arrived, so give Shizuku time to drop it before the next bind (D19).
+                    if (attempt < BIND_TRIES - 1) Thread.sleep(GONE_WAIT_MS)
+                }
             }
         }
         return fail("the helper did not answer within ${BIND_TIMEOUT_MS / 1000} s, twice")
@@ -203,7 +208,13 @@ object ShizukuGate {
             Shizuku.bindUserService(args, connection)
             if (!latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return Bound.TimedOut
             val svc = service ?: return Bound.Failed("the helper connected but was not usable")
-            Bound.Done(block(svc))
+            // The app's own check code is not Shizuku: its failures get their own words.
+            try {
+                Bound.Done(block(svc))
+            } catch (e: Exception) {
+                Log.w(TAG, "check run failed", e)
+                Bound.Failed("the check failed: ${e.javaClass.simpleName}")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "UserService run failed", e)
             Bound.Failed("Shizuku refused the helper: ${e.javaClass.simpleName}")
@@ -226,32 +237,40 @@ object ShizukuGate {
     }
 }
 
-/** Runs one broker request at a time and waits for its result (from Pixel IMS `BrokerRunner`, GPL-3.0). */
-object BrokerRunner {
-    private val lock = Any()
+/**
+ * One broker run: [error] is null on success, else the broker's error code (see [BrokerInstrumentation]).
+ * [touched] is false only when the run failed before its first write, so there is nothing to undo.
+ */
+data class BrokerResult(val error: String?, val touched: Boolean)
 
-    /** Null on success, else the broker's error code (see [BrokerInstrumentation] constants). Blocking. */
-    fun run(service: IPrivilegedService, request: BrokerRequest): String? = synchronized(lock) {
+/** Runs one broker request and waits for its result (from Pixel IMS `BrokerRunner`, GPL-3.0). */
+object BrokerRunner {
+    /** Blocking; callers are on the engine's single worker, so runs never overlap. */
+    fun run(service: IPrivilegedService, request: BrokerRequest): BrokerResult {
         val latch = CountDownLatch(1)
-        var error: String? = "no result from the broker"
+        var result = BrokerResult("no result from the broker", true)
         val watcher =
             object : IInstrumentationWatcher.Stub() {
                 override fun instrumentationStatus(name: ComponentName?, resultCode: Int, results: Bundle?) = Unit
 
                 override fun instrumentationFinished(name: ComponentName?, resultCode: Int, results: Bundle?) {
-                    error =
+                    result =
                         if (resultCode == Activity.RESULT_OK) {
-                            null
+                            BrokerResult(null, true)
                         } else {
-                            results?.getString(BrokerContract.RESULT_ERROR) ?: results?.getString("shortMsg") ?: "broker result $resultCode"
+                            BrokerResult(
+                                results?.getString(BrokerContract.RESULT_ERROR) ?: results?.getString("shortMsg") ?: "broker result $resultCode",
+                                results?.getBoolean(BrokerContract.RESULT_TOUCHED, true) ?: true
+                            )
                         }
                     latch.countDown()
                 }
             }
         val args = Bundle().apply { BrokerContract.encode(request).forEach { (k, v) -> putString(k, v) } }
-        service.startBroker(args, watcher.asBinder())?.let { return it }
-        if (!latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return "no result from the broker"
-        error
+        // The helper refuses before the broker even starts, so nothing was written.
+        service.startBroker(args, watcher.asBinder())?.let { return BrokerResult(it, false) }
+        if (!latch.await(SafetyNet.BROKER_MAX_MS + 5_000, TimeUnit.MILLISECONDS)) return BrokerResult("no result from the broker", true)
+        return result
     }
 
     fun isCallBlocked(error: String?): Boolean = error == BrokerInstrumentation.ERR_IN_CALL || error == BrokerInstrumentation.ERR_ECBM

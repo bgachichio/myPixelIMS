@@ -341,7 +341,7 @@ private fun statusColours(s: SimStatus): Pair<Color, Color> {
     val c = MaterialTheme.colorScheme
     return when (s) {
         SimStatus.CHECKED -> t.teal to c.primaryContainer
-        SimStatus.ACTIVE, SimStatus.APPLYING, SimStatus.WAITING -> t.amber to t.amberC
+        SimStatus.ACTIVE, SimStatus.APPLYING, SimStatus.UNDOING, SimStatus.WAITING -> t.amber to t.amberC
         SimStatus.ROLLED_BACK, SimStatus.OWED -> t.coral to t.coralC
         SimStatus.STOCK -> c.onSurfaceVariant to c.surfaceContainerHighest
     }
@@ -574,8 +574,11 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
 
                 SimStatus.ACTIVE -> Primary(stringResource(R.string.home_check)) { callCheck = true }
 
-                SimStatus.WAITING -> Primary(stringResource(R.string.home_turn_back), enabled = blocked == null) {
-                    VerifyService.start(ctx, VerifyService.ACTION_REAPPLY)
+                SimStatus.WAITING -> Primary(stringResource(R.string.home_turn_back), enabled = blocked == null) { startReapplyByTap(ctx) }
+
+                // The clear is owed: try it again as soon as Shizuku is back, instead of only a restart.
+                SimStatus.OWED -> Primary(stringResource(R.string.home_retry_undo), enabled = Model.shizuku == ShizukuGate.Status.READY && !Model.inCall) {
+                    startUndo(ctx, sim.info.subId)
                 }
 
                 SimStatus.CHECKED ->
@@ -924,7 +927,15 @@ private fun CallCheckSheet(subId: Int, onDismiss: () -> Unit) {
 private fun UndoneScreen(subId: Int, reason: String) {
     val ctx = LocalContext.current
     val tones = LocalTones.current
-    val carrier = Model.sims.firstOrNull { it.info.subId == subId }?.info?.carrier.orEmpty()
+    val sim = Model.sims.firstOrNull { it.info.subId == subId }
+    val carrier = sim?.info?.carrier.orEmpty()
+    // "Back to stock" only once the clear has landed: while it runs, or if it could not, say so.
+    val (title, sub) =
+        when (sim?.status) {
+            SimStatus.UNDOING -> R.string.s_undoing to R.string.u_undoing_h
+            SimStatus.OWED -> R.string.home_owed to R.string.home_owed_h
+            else -> R.string.u_title to R.string.u_sub
+        }
     Page(stringResource(R.string.app_name), bottom = {
         Primary(stringResource(R.string.ok)) {
             Store.dismissUndone()
@@ -936,12 +947,12 @@ private fun UndoneScreen(subId: Int, reason: String) {
             Spacer(Modifier.padding(top = 12.dp))
             Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
             Text(
-                stringResource(R.string.u_title),
+                stringResource(title),
                 style = MaterialTheme.typography.headlineLarge,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 10.dp)
             )
-            Body(stringResource(R.string.u_sub), Modifier.padding(top = 4.dp), TextAlign.Center)
+            Body(stringResource(sub), Modifier.padding(top = 4.dp), TextAlign.Center)
         }
         Card {
             Title(stringResource(R.string.u_why))
