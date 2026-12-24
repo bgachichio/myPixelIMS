@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import org.gachichio.pixelims.core.ApplyEvent
+import org.gachichio.pixelims.core.Decisions
 import org.gachichio.pixelims.core.Outcome
 import org.gachichio.pixelims.core.ReapplyGuard
 import org.gachichio.pixelims.core.StoredApply
@@ -112,8 +113,18 @@ object Store {
 
     fun clearOwed(subId: Int) = prefs.edit().putStringSet(KEY_OWED, (owed() - subId).map { it.toString() }.toSet()).commit()
 
-    /** A restart clears every in-memory override, so every owed clear is paid. */
-    fun clearAllOwed() = prefs.edit().remove(KEY_OWED).remove(KEY_IN_FLIGHT).commit()
+    /**
+     * At process start, after the recoveries: a real restart cleared every in-memory override, so every
+     * owed clear is paid, and the restarted clock makes the own-write mark meaningless.
+     */
+    fun settleRestart(context: Context) {
+        val boot = bootCount(context)
+        val last = prefs.getInt(KEY_BOOT, 0)
+        if (boot <= 0 || boot == last) return
+        val edit = prefs.edit().putInt(KEY_BOOT, boot)
+        if (Decisions.restarted(last, boot)) edit.remove(KEY_OWED).remove(KEY_IN_FLIGHT).remove(KEY_OWN_WRITE)
+        edit.commit()
+    }
 
     // ---- In flight: a write whose verdict has not landed yet ---------------------------------
 
@@ -170,9 +181,6 @@ object Store {
         // The clock restarts at boot: a mark from an earlier boot reads negative and means long ago.
         return if (since < 0) Long.MAX_VALUE else since
     }
-
-    /** Boot: the clock restarted, so an earlier boot's mark means nothing. */
-    fun forgetOwnWrite() = prefs.edit().remove(KEY_OWN_WRITE).apply()
 
     // ---- Re-apply guard: 3 per boot ----------------------------------------------------------
 
@@ -247,6 +255,7 @@ object Store {
     private const val KEY_IN_FLIGHT = "in_flight"
     private const val KEY_HELPER_PROBLEM = "helper_problem"
     private const val KEY_OWN_WRITE = "own_write"
+    private const val KEY_BOOT = "boot"
     private const val KEY_GUARD = "guard."
     private const val KEY_DAILY = "daily."
     private const val KEY_REAPPLY_FAILS = "reapply_fails."

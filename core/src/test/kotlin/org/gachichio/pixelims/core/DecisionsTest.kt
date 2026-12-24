@@ -159,6 +159,16 @@ class OwedTest {
     }
 }
 
+class RestartTest {
+    /** Android sends BOOT_COMPLETED to a force-stopped app when it is next opened (T0 step 10, 2026-12-24). */
+    @Test fun onlyANewBootCountIsARestart() {
+        assertFalse(Decisions.restarted(lastBoot = 52, boot = 52))
+        assertTrue(Decisions.restarted(lastBoot = 52, boot = 53))
+        assertFalse(Decisions.restarted(lastBoot = 0, boot = 53))
+        assertFalse(Decisions.restarted(lastBoot = 52, boot = 0))
+    }
+}
+
 class HistoryTest {
     private fun e(at: Long, sub: Int, outcome: String) = ApplyEvent(at, sub, outcome, "r")
 

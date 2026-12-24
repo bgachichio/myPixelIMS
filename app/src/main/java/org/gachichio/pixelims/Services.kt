@@ -34,6 +34,7 @@ class PixelImsApp : Application() {
         Store.init(this)
         Store.recoverInFlight()
         Store.recoverUnreadable()
+        Store.settleRestart(this)
         applyNightMode(this, Store.theme)
         ShizukuGate.init(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
         Notifier.channels(this)
@@ -269,8 +270,8 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
-                Store.clearAllOwed() // a restart cleared every in-memory override
-                Store.forgetOwnWrite()
+                // Not proof of a restart: Android also sends this to a force-stopped app when it is next
+                // opened. PixelImsApp settles a real one from the boot count (Store.settleRestart).
                 if (Store.reapply && Store.allStored().isNotEmpty()) {
                     VerifyService.start(context, VerifyService.ACTION_REAPPLY)
                 }
