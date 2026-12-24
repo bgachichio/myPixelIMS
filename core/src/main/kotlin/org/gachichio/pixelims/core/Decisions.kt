@@ -96,9 +96,11 @@ object Decisions {
      * across restarts. A USSD failure is the "calls are broken" signal and always deletes, as do
      * Brian's own Apply or tap, his report and the daily check's two failures.
      */
-    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int): Boolean =
-        reason == Reason.STOPPED ||
-            (automatic && failuresInARow < MAX_REAPPLY_FAILURES && (reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY))
+    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int): Boolean {
+        if (reason == Reason.STOPPED) return true
+        val slowIms = reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY
+        return automatic && slowIms && failuresInARow < MAX_REAPPLY_FAILURES
+    }
 
     /** What an owed clear does now. */
     enum class OwedStep { STOP, SKIP, CLEAR }

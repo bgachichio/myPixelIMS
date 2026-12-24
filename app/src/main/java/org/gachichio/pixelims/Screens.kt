@@ -670,13 +670,14 @@ private fun blockedAction(ctx: Context, b: Blocked) {
         Blocked.CERT_MISMATCH -> openUrl(ctx, "$REPO_URL/issues")
         Blocked.ROUTE_CLOSED -> openUrl(ctx, "$REPO_URL/releases")
         Blocked.IN_CALL -> Model.refreshAsync(ctx)
-        Blocked.CLEAR_OWED ->
-            if (Model.shizuku == ShizukuGate.Status.READY) {
-                Model.sims.filter { it.status == SimStatus.OWED }.forEach { startUndo(ctx, it.info.subId) }
-            } else {
-                openShizuku(ctx)
-            }
+        Blocked.CLEAR_OWED -> retryOwedUndo(ctx)
     }
+}
+
+/** The owed card's button: try the undo again when Shizuku is up, otherwise open Shizuku first. */
+private fun retryOwedUndo(ctx: Context) {
+    if (Model.shizuku != ShizukuGate.Status.READY) return openShizuku(ctx)
+    Model.sims.filter { it.status == SimStatus.OWED }.forEach { startUndo(ctx, it.info.subId) }
 }
 
 private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size
@@ -1138,7 +1139,12 @@ private fun HealthScreen(back: () -> Unit) {
                     else -> stringResource(R.string.he_ended, at)
                 },
                 // An undo Brian asked for is neutral; a rollback is not.
-                ok = if (passed) true else if (last?.outcome == Store.OUTCOME_UNDONE) null else false
+                ok =
+                    when {
+                        passed -> true
+                        last?.outcome == Store.OUTCOME_UNDONE -> null
+                        else -> false
+                    }
             )
         }
         sims.filter { it.status == SimStatus.ACTIVE }.forEach {
