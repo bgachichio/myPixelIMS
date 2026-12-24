@@ -69,13 +69,15 @@ object Engine {
         if (sim == null || (sim.checkCode != null && !Phone.canCall(context))) {
             val why = if (sim == null) "SIM ${request.subId} is not active" else "no calling access"
             Log.w(TAG, "apply skipped: $why")
-            endUnwritten(trigger, why)
+            // Only Brian's own run has a screen to explain it; a background one never touches his.
+            if (trigger == Trigger.USER) endUnwritten(trigger, why)
             Model.refresh(context)
             return null
         }
-        Model.startRun(sim.subId)
-        Model.refresh(context)
         val t0 = SystemClock.elapsedRealtime()
+        val token = t0
+        Model.startRun(sim.subId, token, auto = trigger == Trigger.REAPPLY)
+        Model.refresh(context)
 
         fun elapsed() = SystemClock.elapsedRealtime() - t0
 
@@ -84,6 +86,7 @@ object Engine {
         var clearAfter = false
         var unverifiable = false
         var detail = ""
+        val record = StoredApply(sim.subId, sim.carrierId, sim.mccMnc, request, System.currentTimeMillis())
         Log.i(TAG, "apply start: subId ${sim.subId}, ${request.javaClass.simpleName}, trigger $trigger")
         // The 90 s clock runs on while a sleeping CPU stands still, so the check holds a wake lock.
         val verdict: Verdict? =
@@ -92,6 +95,7 @@ object Engine {
                     Store.markOwnWrite()
                     // If the app dies before the verdict, the next start owes this SIM a clear.
                     Store.markInFlight(sim.subId)
+                    ReapplyJob.armWatchdog(context)
                     val result = BrokerRunner.run(svc, request)
                     val error = result.error
                     if (error != null) {
@@ -101,47 +105,54 @@ object Engine {
                         if (BrokerRunner.isRouteClosed(error)) Model.markRouteClosed(true)
                         // Refused before its first write: nothing changed, so there is nothing to undo.
                         if (!result.touched) {
-                            Model.updateRun { it.copy(write = StepState.FAILED, note = error) }
+                            Model.updateRun(token) { it.copy(write = StepState.FAILED, note = error) }
                             return@withService null
                         }
                         // The broker clears before it writes, so a late failure may have cleared a previous apply.
                         wrote = true
                         transientBroker = BrokerRunner.isTransient(error)
-                        Model.updateRun { it.copy(write = StepState.FAILED) }
+                        Model.updateRun(token) { it.copy(write = StepState.FAILED) }
                         return@withService Verdict.Fail(Reason.BROKER_FAILED)
                     }
                     wrote = true
                     Model.markRouteClosed(false)
                     // A change the app cannot remember could never be undone or re-applied, so it does not stay.
-                    if (!Store.saveStored(StoredApply(sim.subId, sim.carrierId, sim.mccMnc, request, System.currentTimeMillis()))) {
+                    if (!Store.saveStored(record)) {
                         return@withService Verdict.Fail(Reason.COULD_NOT_VERIFY)
                     }
-                    Model.updateRun { it.copy(write = StepState.PASSED, register = StepState.RUNNING) }
+                    Model.updateRun(token) { it.copy(write = StepState.PASSED, register = StepState.RUNNING) }
 
                     val ims = pollIms(svc, sim.subId, t0, stopped)
-                    Model.updateRun { it.copy(register = if (ims == Ims.REGISTERED) StepState.PASSED else StepState.FAILED) }
+                    Model.updateRun(token) { it.copy(register = if (ims == Ims.REGISTERED) StepState.PASSED else StepState.FAILED) }
                     val ussd: Boolean? =
                         if (ims != Ims.REGISTERED || stopped()) {
                             null
                         } else {
                             val code = sim.checkCode
                             if (code == null) {
-                                Model.updateRun { it.copy(ussd = StepState.SKIPPED) }
+                                Model.updateRun(token) { it.copy(ussd = StepState.SKIPPED) }
                                 null
                             } else {
-                                Model.updateRun { it.copy(ussd = StepState.RUNNING) }
+                                Model.updateRun(token) { it.copy(ussd = StepState.RUNNING) }
+
                                 // Null: the check could not run (no calling access, telephony refused). That proves
                                 // nothing either way, so it is "could not verify", never a pass and never "calls broken".
-                                val answered = Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed()))
-                                Model.updateRun { it.copy(ussd = if (answered == true) StepState.PASSED else StepState.FAILED) }
-                                if (answered == null) unverifiable = true
+                                // A call or no cellular service also proves nothing: the code cannot run then.
+                                fun noRoute() = Phone.inCall(context) || !Phone.inService(context, sim.subId)
+                                val answered = if (noRoute()) null else Phone.ussdAnswers(context, sim.subId, code, SafetyNet.ussdBudget(elapsed()))
+                                Model.updateRun(token) { it.copy(ussd = if (answered == true) StepState.PASSED else StepState.FAILED) }
+                                if (answered == null || (answered == false && noRoute())) unverifiable = true
                                 answered ?: false
                             }
                         }
                     when {
                         stopped() -> Verdict.Fail(Reason.STOPPED)
                         unverifiable -> Verdict.Fail(Reason.COULD_NOT_VERIFY)
-                        else -> SafetyNet.verdict(ims, ussd, elapsed())
+                        // A pass must find its own values live: a phone process that restarted mid-check
+                        // registers and answers on its stock settings.
+                        else -> SafetyNet.verdict(ims, ussd, elapsed()).let { v ->
+                            if (v == Verdict.Pass && !Phone.overridesLive(context, record)) Verdict.Fail(Reason.COULD_NOT_VERIFY) else v
+                        }
                     }
                 }
             }
@@ -155,7 +166,7 @@ object Engine {
         val outcome = verdict ?: if (wrote) Verdict.Fail(Reason.COULD_NOT_VERIFY) else null
         Log.i(TAG, "apply outcome: $outcome after ${elapsed()} ms")
         when (outcome) {
-            null -> endUnwritten(trigger, detail)
+            null -> endUnwritten(trigger, detail, token)
 
             Verdict.Pass -> {
                 Store.addEvent(
@@ -170,7 +181,7 @@ object Engine {
                 Store.setReapplyFailures(sim.subId, 0)
                 Store.setVerified(sim.subId)
                 DailyCheckJob.schedule(context)
-                Model.updateRun { it.copy(finished = outcome) }
+                Model.updateRun(token) { it.copy(finished = outcome) }
                 if (trigger == Trigger.REAPPLY) {
                     // Nobody started this run on screen, so it leaves no screen behind (once the new state is in).
                     Notifier.reapplied(context, sim)
@@ -179,21 +190,23 @@ object Engine {
             }
 
             is Verdict.Fail -> {
-                Model.updateRun { it.copy(finished = outcome) }
+                Model.updateRun(token) { it.copy(finished = outcome) }
                 // Undo it now; keep the set when the failure says nothing about it (Decisions.keepStored).
                 // A stopped job proved nothing, so it does not count toward deleting the set.
                 val counts = automatic && outcome.reason != Reason.STOPPED
                 val failures = Store.reapplyFailures(sim.subId) + if (counts) 1 else 0
                 val keep = Decisions.keepStored(automatic, outcome.reason, failures, Store.isVerified(sim.subId), transientBroker)
                 if (keep && counts) Store.setReapplyFailures(sim.subId, failures)
-                rollback(context, sim.subId, outcome.reason, detail, keepStored = keep)
+                // The clear runs past the check's own wake lock (a boot re-apply waits for Shizuku first).
+                awake(context) { rollback(context, sim.subId, outcome.reason, detail, keepStored = keep) }
                 // The Undone screen takes over and says why (mock-up screen 6).
-                Model.clearRun()
+                Model.clearRun(token)
             }
         }
         Store.clearInFlight()
+        ReapplyJob.disarmWatchdog(context)
         Model.refresh(context)
-        if (clearAfter) Model.clearRun()
+        if (clearAfter) Model.clearRun(token)
         return outcome
     }
 
@@ -211,10 +224,10 @@ object Engine {
      * Nothing was written. A run Brian started stays on screen with the reason and an OK button,
      * so a refused Apply never just vanishes; a background run leaves no screen behind.
      */
-    private fun endUnwritten(trigger: Trigger, why: String) = if (trigger == Trigger.USER) {
-        Model.updateRun { it.copy(write = StepState.FAILED, note = it.note ?: why) }
+    private fun endUnwritten(trigger: Trigger, why: String, token: Long? = null) = if (trigger == Trigger.USER) {
+        Model.updateRun(token) { it.copy(write = StepState.FAILED, note = it.note ?: why) }
     } else {
-        Model.clearRun()
+        Model.clearRun(token)
     }
 
     /**

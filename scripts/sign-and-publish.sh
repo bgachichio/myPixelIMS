@@ -3,8 +3,9 @@
 # Usage: scripts/sign-and-publish.sh v1.0.0
 # Refuses, and signs nothing, unless every check passes:
 #   1. the tag is an SSH-signed tag by an allowed signer, on origin/main;
-#   2. every commit since the previous v* tag is signed by an allowed signer;
+#   2. every commit since the last published release is signed by an allowed signer;
 #   3. Shizuku's certificate is pinned at that tag, and every gate check (build, osv, gitleaks, codeql, zizmor) passed on its commit;
+#      CodeQL and zizmor pass with findings, so open code-scanning alerts are shown and Brian decides;
 #   4. the unsigned APK on the draft release carries a provenance attestation from release.yml
 #      for exactly that tag and commit.
 set -euo pipefail
@@ -20,14 +21,20 @@ cd "$(dirname "$0")/.."
 [ -f "$KEYSTORE" ] || die "no keystore at $KEYSTORE"
 [ "$(stat -c %a "$KEYSTORE")" = 600 ] || die "keystore must be mode 600"
 [ -f "$ALLOWED" ] || die "no allowed-signers file at $ALLOWED"
-gh attestation --help > /dev/null 2>&1 || die "this gh has no 'gh attestation'; upgrade gh (DEPLOY.md)"
+gh attestation verify --help 2> /dev/null | grep -q -- --source-digest || die "this gh cannot check the source commit (no --source-digest); upgrade gh (DEPLOY.md)"
 
 git fetch -q origin main --tags
 commit=$(git rev-list -n1 "$tag")
 git -c gpg.ssh.allowedSignersFile="$ALLOWED" verify-tag "$tag" 2> /dev/null || die "$tag is not signed by an allowed signer"
 git merge-base --is-ancestor "$commit" origin/main || die "$tag is not on origin/main"
 
-prev=$(git describe --tags --abbrev=0 --match 'v*' "$tag^" 2> /dev/null || true)
+# From the last published release, not the nearest tag: a refused tag was never released, and the
+# commits before it must still be checked.
+prev=$(gh release list -R "$REPO" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName' 2> /dev/null || true)
+[ "$prev" != "$tag" ] || die "$tag is already published"
+if [ -n "$prev" ]; then
+  git merge-base --is-ancestor "$prev" "$tag" || die "the last release $prev is not an ancestor of $tag"
+fi
 range=${prev:+$prev..}$tag
 # A commit passes if it is signed by an allowed signer, or if it is a pull request merge that
 # GitHub itself signed (main only accepts signed commits, and GitHub signs squash merges with
@@ -54,6 +61,14 @@ for check in build osv gitleaks codeql zizmor; do
   [ "${passed:-0}" -ge 1 ] || die "the gate's $check check has not passed on ${commit:0:12}"
 done
 
+# CodeQL and zizmor upload findings without failing, so a passed check is not a clean one.
+alerts=$(gh api "repos/$REPO/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100" -q 'length' 2> /dev/null || echo "unknown")
+if [ "$alerts" != 0 ]; then
+  echo "Open code-scanning alerts on main: $alerts (https://github.com/$REPO/security/code-scanning)"
+  read -r -p "Sign anyway? [y/N] " yes
+  [ "$yes" = y ] || die "open code-scanning alerts"
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh release download "$tag" -R "$REPO" -p "myPixelIMS-$tag-unsigned.apk" -D "$work"
@@ -69,7 +84,16 @@ signed="myPixelIMS-$tag.apk"
 echo "Signing with $KEYSTORE (apksigner asks for the password)"
 "$BT/apksigner" sign --ks "$KEYSTORE" --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --out "$work/$signed" "$aligned"
-"$BT/apksigner" verify --verbose --print-certs "$work/$signed" | grep -E "Verified using v[23]|SHA-256"
+"$BT/apksigner" verify --verbose --print-certs "$work/$signed" | grep -E "Verified using v[23]|certificate SHA-256"
+# From the second release on, the key must be the one the README publishes.
+cert=$("$BT/apksigner" verify --print-certs "$work/$signed" | grep -m1 'certificate SHA-256' | awk '{print $NF}')
+readme=$(grep -oiE '\b([0-9a-f]{2}:?){31}[0-9a-f]{2}\b' README.md | head -1 | tr -d ':' | tr 'A-F' 'a-f' || true)
+if [ -n "$readme" ]; then
+  [ "$cert" = "$readme" ] || die "signed with $cert, but the README publishes $readme: wrong keystore?"
+  echo "ok   signing key matches the README"
+else
+  echo "First release: put this certificate SHA-256 in the README (DEPLOY.md step 6): $cert"
+fi
 (cd "$work" && sha256sum "$signed" > "$signed.sha256")
 
 gh release upload "$tag" -R "$REPO" "$work/$signed" "$work/$signed.sha256"

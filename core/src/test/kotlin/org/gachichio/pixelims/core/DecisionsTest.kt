@@ -174,6 +174,13 @@ class HistoryTest {
 
     @Test fun aDismissedRollbackStaysDismissed() = assertNull(Outcome.pendingRollback(listOf(e(2, 1, Outcome.ROLLED_BACK)), 2))
 
+    /** The clock went back after the dismissed rollback: a newer rollback still shows, the old one never. */
+    @Test fun aRollbackAfterTheDismissedOneShowsWhateverTheClock() {
+        val events = listOf(e(100, 1, Outcome.ROLLED_BACK), e(50, 1, Outcome.ROLLED_BACK))
+        assertEquals(50L, Outcome.pendingRollback(events, 100)?.atMs)
+        assertNull(Outcome.pendingRollback(events, 50))
+    }
+
     @Test fun healthShowsNoPassAfterARollback() {
         val events = listOf(e(1, 1, Outcome.ACTIVE), e(2, 1, Outcome.DAILY_OK), e(3, 1, Outcome.ROLLED_BACK))
         assertFalse(Outcome.passed(Outcome.lastCheck(events, 1)))

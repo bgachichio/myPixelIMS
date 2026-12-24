@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -77,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +101,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -159,6 +162,10 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
 
             else -> route
         }
+    // Home's chosen SIM lives here, not in Home, so it survives every trip away and back; a run
+    // brings Home back on the SIM it ran on.
+    var homeSim by rememberSaveable { mutableIntStateOf(-1) }
+    LaunchedEffect(run?.subId) { run?.subId?.let { homeSim = it } }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     // Back closes an open drawer first, instead of leaving the screen behind it.
@@ -178,29 +185,31 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
         gesturesEnabled = key is Route && route != Route.Setup,
         drawerContent = {
             ModalDrawerSheet {
-                Spacer(Modifier.statusBarsPadding().padding(top = 16.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(24.dp, 8.dp))
+                // It scrolls: in landscape its items would otherwise be squeezed to nothing.
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.statusBarsPadding().padding(top = 16.dp))
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(24.dp, 8.dp))
 
-                val ctx = LocalContext.current
+                    val ctx = LocalContext.current
 
-                @Composable
-                fun Item(label: String, r: Route?, onClick: () -> Unit = { r?.let { go(it) } }) = NavigationDrawerItem(
-                    label = { Text(label) },
-                    selected = r != null && route == r,
-                    onClick = {
-                        scope.launch { drawer.close() }
-                        onClick()
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                Item(stringResource(R.string.nav_home), Route.Home)
-                Model.sims.forEach { s -> Item(stringResource(R.string.nav_sim, s.info.carrier), Route.SimSettings(s.info.subId)) }
-                Item(stringResource(R.string.nav_health), Route.Health)
-                Item(stringResource(R.string.nav_settings), Route.Settings)
-                Item(stringResource(R.string.nav_support), Route.Support)
-                Item(stringResource(R.string.nav_github), null) { openUrl(ctx, REPO_URL) }
-                Spacer(Modifier.weight(1f))
-                SignOff(Modifier.padding(24.dp).navigationBarsPadding())
+                    @Composable
+                    fun Item(label: String, r: Route?, onClick: () -> Unit = { r?.let { go(it) } }) = NavigationDrawerItem(
+                        label = { Text(label) },
+                        selected = r != null && route == r,
+                        onClick = {
+                            scope.launch { drawer.close() }
+                            onClick()
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    Item(stringResource(R.string.nav_home), Route.Home)
+                    Model.sims.forEach { s -> Item(stringResource(R.string.nav_sim, simName(s.info)), Route.SimSettings(s.info.subId)) }
+                    Item(stringResource(R.string.nav_health), Route.Health)
+                    Item(stringResource(R.string.nav_settings), Route.Settings)
+                    Item(stringResource(R.string.nav_support), Route.Support)
+                    Item(stringResource(R.string.nav_github), null) { openUrl(ctx, REPO_URL) }
+                    SignOff(Modifier.padding(24.dp).navigationBarsPadding())
+                }
             }
         }
     ) {
@@ -228,7 +237,7 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
                 "run" -> (Model.run ?: held.run)?.let { ApplyingScreen(it) }
                 "undone" -> (Model.undone ?: held.undone)?.let { UndoneScreen(it.subId, it.reason) }
                 Route.Setup -> SetupScreen(askPermissions, finishSetup)
-                Route.Home -> HomeScreen(menu, go) { review = it }
+                Route.Home -> HomeScreen(menu, go, homeSim, { homeSim = it }) { review = it }
                 is Route.SimSettings -> SimSettingsScreen(k.subId, back) { review = it }
                 Route.Health -> HealthScreen(back)
                 Route.Settings -> SettingsScreen(back)
@@ -557,16 +566,20 @@ private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean
                 awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
             }
         }
+    // The sheet is its own window, which drops the in-app text size: carry it over.
+    val density = LocalDensity.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         if (guard) FilterObscuredTouches()
-        Column(
-            Modifier
-                .padding(horizontal = 24.dp)
-                .navigationBarsPadding()
-                .then(inert)
-                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) { content(close) }
+        CompositionLocalProvider(LocalDensity provides density) {
+            Column(
+                Modifier
+                    .padding(horizontal = 24.dp)
+                    .navigationBarsPadding()
+                    .then(inert)
+                    .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) { content(close) }
+        }
     }
 }
 
@@ -575,10 +588,9 @@ private fun Sheet(onDismiss: () -> Unit, guard: Boolean = false, scroll: Boolean
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerRequest) -> Unit) {
+private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, current: Int, select: (Int) -> Unit, review: (BrokerRequest) -> Unit) {
     val ctx = LocalContext.current
     val sims = Model.sims
-    var current by rememberSaveable { mutableIntStateOf(-1) }
     val sim = sims.firstOrNull { it.info.subId == current } ?: sims.firstOrNull()
     var callCheck by rememberSaveable { mutableStateOf(false) }
     val blocked = Model.blocked(ctx)
@@ -589,9 +601,9 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                 sims.forEachIndexed { i, s ->
                     SegmentedButton(
                         selected = s == sim,
-                        onClick = { current = s.info.subId },
+                        onClick = { select(s.info.subId) },
                         shape = SegmentedButtonDefaults.itemShape(i, sims.size)
-                    ) { Text(s.info.carrier, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    ) { Text(simName(s.info), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -628,7 +640,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                             SimStatus.UNDOING -> R.string.s_undoing
                             else -> R.string.home_off
                         }
-                    )
+                    ),
+                    live = true
                 )
                 Body(
                     stringResource(
@@ -646,14 +659,7 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                 )
             }
             // The SIM on screen that owes a clear already says so, with its own button: no second card.
-            blocked?.takeUnless { it == Blocked.CLEAR_OWED && sim.status == SimStatus.OWED }?.let { b ->
-                val (t, a) = Text.blocked(b)
-                Card(color = LocalTones.current.coralC) {
-                    Text(stringResource(t), style = MaterialTheme.typography.titleMedium, color = LocalTones.current.coral)
-                    // Coral on the coral card: primary there falls below 4.5:1 in the light theme.
-                    TextButton(onClick = { blockedAction(ctx, b) }) { Text(stringResource(a), color = LocalTones.current.coral) }
-                }
-            }
+            blocked?.takeUnless { it == Blocked.CLEAR_OWED && sim.status == SimStatus.OWED }?.let { BlockedCard(it) }
             val preset = sim.info.preset
             when (sim.status) {
                 SimStatus.STOCK ->
@@ -670,9 +676,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                 SimStatus.WAITING -> Primary(stringResource(R.string.home_turn_back), enabled = blocked == null) { startReapplyByTap(ctx) }
 
                 // The clear is owed: try it again as soon as Shizuku is back, instead of only a restart.
-                SimStatus.OWED -> Primary(stringResource(R.string.home_retry_undo), enabled = Model.shizuku == ShizukuGate.Status.READY && !Model.inCall) {
-                    startRetryOwed(ctx)
-                }
+                // With Shizuku stopped, the same button opens Shizuku first.
+                SimStatus.OWED -> Primary(stringResource(R.string.home_retry_undo), enabled = !Model.inCall) { retryOwedUndo(ctx) }
 
                 SimStatus.CHECKED ->
                     OutlinedButton(onClick = { go(Route.SimSettings(sim.info.subId)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -737,13 +742,35 @@ private fun blockedAction(ctx: Context, b: Blocked) {
     }
 }
 
+/** Why Apply cannot run, with the one action that fixes it (Home and SIM settings). */
+@Composable
+private fun BlockedCard(b: Blocked) {
+    val ctx = LocalContext.current
+    val (t, a) = Text.blocked(b)
+    Card(color = LocalTones.current.coralC) {
+        Text(stringResource(t), style = MaterialTheme.typography.titleMedium, color = LocalTones.current.coral)
+        // Coral on the coral card: primary there falls below 4.5:1 in the light theme.
+        TextButton(onClick = { blockedAction(ctx, b) }) { Text(stringResource(a), color = LocalTones.current.coral) }
+    }
+}
+
+/** A SIM's name; when two SIMs share a carrier, with its slot, so neither can be mistaken. */
+@Composable
+private fun simName(info: SimInfo): String {
+    val twin = Model.sims.count { it.info.carrier == info.carrier } > 1
+    return if (!twin) info.carrier else stringResource(R.string.home_sim_row, info.carrier, if (info.embedded) "eSIM" else "SIM ${info.slot + 1}")
+}
+
 /** The owed card's button: try the undo again when Shizuku is up, otherwise open Shizuku first. */
 private fun retryOwedUndo(ctx: Context) {
     if (Model.shizuku != ShizukuGate.Status.READY) return openShizuku(ctx)
     startRetryOwed(ctx)
 }
 
-private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE } + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size
+private fun healthTodo(): Int {
+    val active = Model.sims.count { it.status == SimStatus.ACTIVE }
+    return active + (if (Model.debugOn) 1 else 0) + Model.foreignApps.size + (if (Model.alertsOn) 0 else 1)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Review sheet: generated from the same table the broker uses (S4-9)
@@ -752,7 +779,12 @@ private fun healthTodo(): Int = Model.sims.count { it.status == SimStatus.ACTIVE
 @Composable
 private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val sim = Model.sims.firstOrNull { it.info.subId == request.subId }?.info ?: return onDismiss()
+    val sim = Model.sims.firstOrNull { it.info.subId == request.subId }?.info
+    if (sim == null) {
+        // Before the first read (after the process was killed) there are no SIMs yet: wait, don't drop it.
+        if (Model.loaded) LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
     val selection = BrokerContract.selection(request)
     val keys = BrokerContract.keysToWrite(request)
     val live by produceState<PersistableBundle?>(null, request) {
@@ -842,25 +874,31 @@ private fun ApplyingScreen(run: RunState) {
     val sim = Model.sims.firstOrNull { it.info.subId == run.subId }?.info
 
     fun remaining() = (Motion.DEADLINE_S - ((android.os.SystemClock.elapsedRealtime() - run.startedAt) / 1000).toInt()).coerceAtLeast(0)
+    // Refused before its first write: nothing changed, and the clock has nothing left to count.
+    val unwritten = run.finished == null && run.write == StepState.FAILED && run.note != null
     var left by remember(run.startedAt) { mutableIntStateOf(remaining()) }
-    LaunchedEffect(run.startedAt, run.finished) {
-        while (run.finished == null && left > 0) {
+    LaunchedEffect(run.startedAt, run.finished, unwritten) {
+        while (run.finished == null && !unwritten && left > 0) {
             left = remaining()
             delay(1_000)
         }
     }
     val passed = run.finished == SafetyNet.Verdict.Pass
-    val failed = run.finished is SafetyNet.Verdict.Fail
+    val failed = run.finished is SafetyNet.Verdict.Fail || unwritten
+    // A re-apply nobody started passes without asking for anything: no "Your turn", no buzz.
+    val yourTurn = passed && !run.auto
     val view = LocalView.current
     var seen by remember(run.startedAt) { mutableStateOf(run.finished) }
     LaunchedEffect(run.finished) {
-        if (run.finished != seen) view.buzz(if (passed) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+        if (run.finished != seen && !run.auto) view.buzz(if (passed) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
         seen = run.finished
     }
     val done = listOf(run.write, run.register, run.ussd).count { it == StepState.PASSED || it == StepState.SKIPPED }
     val tones = LocalTones.current
     Page(stringResource(R.string.app_name), bottom = {
         when {
+            passed && run.auto -> Unit
+
             passed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // The new state lands first, then the run screen goes: Home never shows a stale frame.
                 Primary(stringResource(R.string.a_all_worked)) {
@@ -879,11 +917,10 @@ private fun ApplyingScreen(run: RunState) {
                 }
             }
 
+            unwritten -> Primary(stringResource(R.string.ok)) { Model.clearRun() }
+
             // A failed check is being put back to stock; the Undone screen follows when it lands.
             failed -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
-
-            run.finished == null && run.write == StepState.FAILED && run.note != null ->
-                Primary(stringResource(R.string.ok)) { Model.clearRun() }
 
             // Past the deadline with no result (the engine is busy or failed): never leave Brian stuck here.
             left == 0 -> Primary(stringResource(R.string.ok)) { Model.refreshAsync(ctx) { Model.clearRun() } }
@@ -909,7 +946,9 @@ private fun ApplyingScreen(run: RunState) {
             Headline(
                 stringResource(
                     when {
-                        passed -> R.string.ap_your_turn
+                        yourTurn -> R.string.ap_your_turn
+                        passed -> R.string.ap_back_on
+                        unwritten -> R.string.ap_nothing
                         failed -> R.string.ap_undoing
                         else -> R.string.ap_title
                     }
@@ -919,7 +958,9 @@ private fun ApplyingScreen(run: RunState) {
             )
             Body(
                 when {
-                    passed -> stringResource(R.string.ap_passed_h)
+                    yourTurn -> stringResource(R.string.ap_passed_h)
+                    passed -> stringResource(R.string.ap_back_on_h)
+                    unwritten -> stringResource(R.string.ap_nothing_h)
                     failed -> stringResource(R.string.ap_undoing_h)
                     else -> pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S)
                 },
@@ -1031,7 +1072,7 @@ private fun UndoneScreen(subId: Int, reason: String) {
             Spacer(Modifier.padding(top = 12.dp))
             // While undoing or owed, the headline says so: no tag repeating it.
             if (sim?.status != SimStatus.UNDOING && sim?.status != SimStatus.OWED) Tag(stringResource(R.string.s_undone), tones.coral, tones.coralC)
-            Headline(stringResource(title))
+            Headline(stringResource(title), live = true)
             Body(stringResource(sub), Modifier.padding(top = 4.dp), TextAlign.Center)
         }
         Card {
@@ -1074,7 +1115,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val changed = sel != initial
     val lockedUssd = preset != null
 
-    Page(stringResource(R.string.sim_title, sim.carrier), onBack = back, bottom = {
+    Page(stringResource(R.string.sim_title, simName(sim)), onBack = back, bottom = {
         AnimatedVisibility(changed, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.inverseSurface) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1089,6 +1130,12 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
                             review(if (sel.isEmpty) BrokerRequest.Clear(subId) else BrokerRequest.ApplyMask(subId, Controls.encode(sel)))
                         },
                         enabled = Model.blocked(ctx) == null,
+                        // On the inverse bar the default disabled colours vanish: these stay visible.
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                disabledContainerColor = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.12f),
+                                disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.6f)
+                            ),
                         modifier = Modifier.padding(vertical = 8.dp)
                     ) { Text(stringResource(R.string.sim_review)) }
                 }
@@ -1098,6 +1145,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
         Body(
             preset?.let { stringResource(R.string.sim_preset, it.carrier) } ?: stringResource(R.string.sim_no_preset)
         )
+        Model.blocked(ctx)?.let { BlockedCard(it) }
         if (preset != null && sel != preset.selection) {
             FilledTonalButton(onClick = { sel = preset.selection }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sim_use_preset)) }
         }
@@ -1294,7 +1342,7 @@ private fun HealthScreen(back: () -> Unit) {
         }
     }
     preview?.let { text ->
-        Sheet({ preview = null }) {
+        Sheet({ preview = null }, scroll = true) {
             Text(stringResource(R.string.he_preview), style = MaterialTheme.typography.headlineSmall)
             Body(stringResource(R.string.he_preview_h))
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
@@ -1444,16 +1492,22 @@ private fun SupportScreen(back: () -> Unit) {
 @Composable
 private fun CopyOrOpen(label: String, address: String, uri: String) {
     val ctx = LocalContext.current
+    val copyName = stringResource(R.string.sp_copy_named, label)
+    val openName = stringResource(R.string.sp_wallet_named, label)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Android 13+ confirms a copy itself, so no toast here.
-        FilledTonalButton(onClick = { copy(ctx, label, address) }, modifier = Modifier.weight(1f)) {
+        // Android 13+ confirms a copy itself, so no toast here. Each button is named with its address
+        // kind, so a screen reader's list never reads "Copy, Copy".
+        FilledTonalButton(onClick = { copy(ctx, label, address) }, modifier = Modifier.weight(1f).semantics { contentDescription = copyName }) {
             Text(stringResource(R.string.sp_copy), textAlign = TextAlign.Center)
         }
-        OutlinedButton(onClick = {
-            if (!openUrl(ctx, uri)) {
-                copy(ctx, label, address)
-                toast(ctx, R.string.sp_no_wallet)
-            }
-        }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.sp_wallet), textAlign = TextAlign.Center) }
+        OutlinedButton(
+            onClick = {
+                if (!openUrl(ctx, uri)) {
+                    copy(ctx, label, address)
+                    toast(ctx, R.string.sp_no_wallet)
+                }
+            },
+            modifier = Modifier.weight(1f).semantics { contentDescription = openName }
+        ) { Text(stringResource(R.string.sp_wallet), textAlign = TextAlign.Center) }
     }
 }

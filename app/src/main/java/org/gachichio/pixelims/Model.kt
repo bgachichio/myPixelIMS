@@ -31,7 +31,9 @@ data class RunState(
     val register: StepState = StepState.WAITING,
     val ussd: StepState = StepState.WAITING,
     val finished: SafetyNet.Verdict? = null,
-    val note: String? = null
+    val note: String? = null,
+    /** A re-apply nobody started on screen: it never asks for the call check. */
+    val auto: Boolean = false
 )
 
 /** Why Apply cannot run right now (mock-up v4 "Blocked" card, F5-8). Null when nothing blocks. */
@@ -176,11 +178,22 @@ object Model {
         }
     }
 
-    fun startRun(subId: Int) = onMain { run = RunState(subId, SystemClock.elapsedRealtime()) }
+    /**
+     * A run is known by its start time. A background re-apply never takes over a run Brian started
+     * (queued, or waiting on "All worked"): it runs without a screen instead.
+     */
+    fun startRun(subId: Int, startedAt: Long = SystemClock.elapsedRealtime(), auto: Boolean = false) = onMain {
+        if (auto && run?.auto == false) return@onMain
+        run = RunState(subId, startedAt, auto = auto)
+    }
 
-    fun updateRun(change: (RunState) -> RunState) = onMain { run = run?.let(change) }
+    /** [token]: the run's start time; a change for another run is dropped. Null: whatever run shows. */
+    fun updateRun(token: Long? = null, change: (RunState) -> RunState) = onMain {
+        val current = run ?: return@onMain
+        if (token == null || current.startedAt == token) run = change(current)
+    }
 
-    fun clearRun() = onMain { run = null }
+    fun clearRun(token: Long? = null) = onMain { if (token == null || run?.startedAt == token) run = null }
 
     fun markRouteClosed(closed: Boolean) = onMain { routeClosed = closed }
 }

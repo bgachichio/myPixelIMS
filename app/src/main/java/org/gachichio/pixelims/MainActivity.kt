@@ -98,6 +98,8 @@ class MainActivity : ComponentActivity() {
         UiPrefs.load()
         // An overlay app cannot steer a tap onto Apply or Undo (M7 row 8, T28).
         window.decorView.filterTouchesWhenObscured = true
+        // A partly covering overlay still gets touches through: hide other apps' overlays instead.
+        window.setHideOverlayWindows(true)
         setContent {
             // System bar icons follow the in-app theme, not only the phone's (designer §12).
             val dark = UiPrefs.theme == 2 || (UiPrefs.theme == 0 && isSystemInDarkTheme())
@@ -209,8 +211,12 @@ fun startRetryOwed(context: Context) {
 
 fun startReapplyByTap(context: Context) = VerifyService.start(context, VerifyService.ACTION_REAPPLY, mapOf(VerifyService.ARG_TAP to "1"))
 
-fun reportFailed(context: Context, subId: Int) =
+/** "Something failed": shows Undoing at once, as Undo does, so Home never shows the change as on. */
+fun reportFailed(context: Context, subId: Int) {
+    Model.markClearing(subId, true)
+    Model.refreshAsync(context)
     VerifyService.start(context, VerifyService.ACTION_REPORT_FAILED, mapOf(BrokerContract.ARG_SUB to subId.toString()))
+}
 
 /** Opens [url] in whatever app handles it. False when none does (a lightning: link with no wallet installed). */
 fun openUrl(context: Context, url: String): Boolean = try {

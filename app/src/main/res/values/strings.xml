@@ -124,6 +124,10 @@
     <string name="ap_undoing_h">A check did not pass, so this SIM is going back to stock.</string>
     <string name="ap_4_h">One call out, one call in, one SMS, and open *334#</string>
     <string name="ap_your_turn">Your turn</string>
+    <string name="ap_back_on">HD calls are back on</string>
+    <string name="ap_back_on_h">The checks passed after the restart. Nothing to do.</string>
+    <string name="ap_nothing">Nothing was changed</string>
+    <string name="ap_nothing_h">Your settings are as they were. The reason is below.</string>
     <string name="ap_passed_h">Automatic checks passed. No timer now.</string>
     <string name="ap_your_turn_h">One call out, one call in, one SMS, and open *334#. About 2 minutes, no timer.</string>
     <string name="note_in_call">A call is in progress. Nothing was written; try again after it ends.</string>
@@ -197,6 +201,8 @@
     <string name="sp_bitcoin">Bitcoin</string>
     <string name="sp_copy">Copy</string>
     <string name="sp_wallet">Open wallet</string>
+    <string name="sp_copy_named">Copy %1$s address</string>
+    <string name="sp_wallet_named">Open %1$s in a wallet</string>
     <string name="sp_no_wallet">No wallet app found. Address copied.</string>
     <string name="ch_run">Checks in progress</string>
     <string name="ch_alert">Undone and action needed</string>
