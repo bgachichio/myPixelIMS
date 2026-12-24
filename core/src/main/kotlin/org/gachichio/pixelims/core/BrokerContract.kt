@@ -38,10 +38,13 @@ object BrokerContract {
         val value = args[rest.single()] as? String ?: return null
         return when (rest.single()) {
             ARG_PRESET -> Presets.byId(value)?.let { BrokerRequest.ApplyPreset(sub, it.id) }
+
             // An empty selection is a clear, never a mask that writes nothing and always reads as live.
             ARG_MASK ->
                 value.toIntOrNull()?.takeIf { it != 0 && it.toString() == value && Controls.decode(it) != null }?.let { BrokerRequest.ApplyMask(sub, it) }
+
             ARG_CLEAR -> if (value == "1") BrokerRequest.Clear(sub) else null
+
             else -> null
         }
     }
