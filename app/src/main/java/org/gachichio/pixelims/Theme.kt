@@ -24,17 +24,15 @@ import androidx.compose.ui.unit.sp
 import org.gachichio.pixelims.core.SafetyNet
 
 /**
- * Status colours beyond Material's roles (mock-up v4): amber for "check calls", coral for undone, violet for info.
+ * Status colours beyond Material's roles (mock-up v4): amber for "check calls", coral for undone.
  * [teal] is the Checked colour: in light mode a shade deeper than the brand teal, because #007F6E on its
  * container is 4.07:1 and the tag text needs 4.5:1 (#007666 is 4.59:1).
  */
 @Immutable
-data class Tones(val amber: Color, val amberC: Color, val coral: Color, val coralC: Color, val violet: Color, val violetC: Color, val teal: Color)
+data class Tones(val amber: Color, val amberC: Color, val coral: Color, val coralC: Color, val teal: Color)
 
-private val LightTones =
-    Tones(Color(0xFF7A4F00), Color(0xFFFFE7BF), Color(0xFFB4232A), Color(0xFFFFDAD7), Color(0xFF4F35C9), Color(0xFFE6E0FF), Color(0xFF007666))
-private val DarkTones =
-    Tones(Color(0xFFFFC46B), Color(0xFF4A3300), Color(0xFFFF9A93), Color(0xFF5C1418), Color(0xFFB9A8FF), Color(0xFF2E2461), Color(0xFF52E0C4))
+private val LightTones = Tones(Color(0xFF7A4F00), Color(0xFFFFE7BF), Color(0xFFB4232A), Color(0xFFFFDAD7), Color(0xFF007666))
+private val DarkTones = Tones(Color(0xFFFFC46B), Color(0xFF4A3300), Color(0xFFFF9A93), Color(0xFF5C1418), Color(0xFF52E0C4))
 
 val LocalTones = staticCompositionLocalOf { LightTones }
 
@@ -44,6 +42,15 @@ private val Light: ColorScheme =
         onPrimary = Color.White,
         primaryContainer = Color(0xFFC9F2E9),
         onPrimaryContainer = Color(0xFF00332C),
+        // Tonal buttons, selected segments and drawer items: the brand teal, not Material's baseline lavender.
+        secondary = Color(0xFF007F6E),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFC9F2E9),
+        onSecondaryContainer = Color(0xFF00332C),
+        inverseSurface = Color(0xFF12152A),
+        inverseOnSurface = Color(0xFFEEF0F8),
+        inversePrimary = Color(0xFF52E0C4),
+        surfaceVariant = Color(0xFFE2E5EF),
         background = Color(0xFFF5F6FA),
         onBackground = Color(0xFF12152A),
         surface = Color(0xFFF5F6FA),
@@ -66,6 +73,14 @@ private val Dark: ColorScheme =
         onPrimary = Color(0xFF00382F),
         primaryContainer = Color(0xFF0F4A40),
         onPrimaryContainer = Color(0xFFC9F2E9),
+        secondary = Color(0xFF52E0C4),
+        onSecondary = Color(0xFF00382F),
+        secondaryContainer = Color(0xFF0F4A40),
+        onSecondaryContainer = Color(0xFFC9F2E9),
+        inverseSurface = Color(0xFFEEF0F8),
+        inverseOnSurface = Color(0xFF12152A),
+        inversePrimary = Color(0xFF007F6E),
+        surfaceVariant = Color(0xFF272E46),
         background = Color(0xFF0C1020),
         onBackground = Color(0xFFEEF0F8),
         surface = Color(0xFF0C1020),
@@ -92,13 +107,11 @@ private val Type =
         )
     }
 
-/** Motion tokens (mock-up v4): sheets 400 ms, screens 300 ms; Compose follows "Remove animations". */
+/** Motion tokens (mock-up v4): screens 300 ms; Compose follows "Remove animations". */
 object Motion {
-    val sheet = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     val standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     const val SCREEN_MS = 300
-    const val SHEET_MS = 400
     const val DEADLINE_S = (SafetyNet.DEADLINE_MS / 1000).toInt()
 }
 

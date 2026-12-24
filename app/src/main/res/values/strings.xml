@@ -111,7 +111,7 @@
     <string name="r_no_ussd">Then: IMS registration within 90 seconds, or everything is undone. This network has no check code.</string>
     <string name="r_not_written">Never written: emergency, SMS, APN and carrier privileges.</string>
     <string name="r_112">112 and 999 keep working on 3G/2G whatever happens.</string>
-    <string name="r_apply">Apply %1$d</string>
+    <string name="r_apply">Apply</string>
     <string name="r_clear">Clear</string>
     <string name="r_clear_h">Every change on this SIM is cleared and the network\'s own settings come back.</string>
     <string name="r_on_after">On after you apply</string>
@@ -130,6 +130,7 @@
     <string name="ap_undoing_h">A check did not pass, so this SIM is going back to stock.</string>
     <string name="ap_4_h">One call out, one call in, one SMS, and open *334#</string>
     <string name="ap_your_turn">Your turn</string>
+    <string name="ap_passed_h">Automatic checks passed. No timer now.</string>
     <string name="ap_your_turn_h">One call out, one call in, one SMS, and open *334#. About 2 minutes, no timer.</string>
     <string name="note_in_call">A call is in progress. Nothing was written; try again after it ends.</string>
     <string name="note_ecbm">The phone is in emergency callback mode. Nothing was written.</string>
@@ -173,6 +174,8 @@
     <string name="he_rcs">RCS chats</string>
     <string name="he_rcs_h">Off in Kenya at Google\'s end. No phone setting can fix it.</string>
     <string name="he_report">Diagnostics report</string>
+    <string name="he_saved">Report saved</string>
+    <string name="he_save_failed">The report could not be saved</string>
     <string name="he_preview">Report preview</string>
     <string name="he_preview_h">Numbers are hidden. Saved where you choose; nothing is sent.</string>
     <string name="he_save">Save</string>

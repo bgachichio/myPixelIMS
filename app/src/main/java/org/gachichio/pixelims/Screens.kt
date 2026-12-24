@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.telephony.CarrierConfigManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -46,11 +47,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -81,14 +82,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -142,7 +144,9 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
         }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var review by remember { mutableStateOf<BrokerRequest?>(null) }
+    // Back closes an open drawer first, instead of leaving the screen behind it.
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    var review by rememberSaveable(stateSaver = RequestSaver) { mutableStateOf<BrokerRequest?>(null) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -152,49 +156,24 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
                 Spacer(Modifier.statusBarsPadding().padding(top = 16.dp))
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(24.dp, 8.dp))
 
-                fun nav(r: Route) {
-                    scope.launch { drawer.close() }
-                    go(r)
-                }
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_home)) },
-                    selected = route == Route.Home,
-                    onClick = { nav(Route.Home) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                Model.sims.forEach { s ->
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(R.string.nav_sim, s.info.carrier)) },
-                        selected = route == Route.SimSettings(s.info.subId),
-                        onClick = { nav(Route.SimSettings(s.info.subId)) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_health)) },
-                    selected = route == Route.Health,
-                    onClick = { nav(Route.Health) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_settings)) },
-                    selected = route == Route.Settings,
-                    onClick = { nav(Route.Settings) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_support)) },
-                    selected = route == Route.Support,
-                    onClick = { nav(Route.Support) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
                 val ctx = LocalContext.current
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.nav_github)) },
-                    selected = false,
-                    onClick = { openUrl(ctx, REPO_URL) },
+
+                @Composable
+                fun Item(label: String, r: Route?, onClick: () -> Unit = { r?.let { go(it) } }) = NavigationDrawerItem(
+                    label = { Text(label) },
+                    selected = r != null && route == r,
+                    onClick = {
+                        scope.launch { drawer.close() }
+                        onClick()
+                    },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                Item(stringResource(R.string.nav_home), Route.Home)
+                Model.sims.forEach { s -> Item(stringResource(R.string.nav_sim, s.info.carrier), Route.SimSettings(s.info.subId)) }
+                Item(stringResource(R.string.nav_health), Route.Health)
+                Item(stringResource(R.string.nav_settings), Route.Settings)
+                Item(stringResource(R.string.nav_support), Route.Support)
+                Item(stringResource(R.string.nav_github), null) { openUrl(ctx, REPO_URL) }
                 Spacer(Modifier.weight(1f))
                 SignOff(Modifier.padding(24.dp).navigationBarsPadding())
             }
@@ -234,6 +213,13 @@ fun Screens(route: Route, go: (Route) -> Unit, back: () -> Unit, askPermissions:
     }
     review?.let { r -> ReviewSheet(r, onDismiss = { review = null }) }
 }
+
+/** The open review sheet, kept as the broker's own arguments, so rotation does not drop it. */
+private val RequestSaver =
+    Saver<BrokerRequest?, String>(
+        save = { r -> r?.let { BrokerContract.encode(it).entries.joinToString("&") { (k, v) -> "$k=$v" } } },
+        restore = { s -> BrokerContract.parse(s.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }) }
+    )
 
 /** The last run and rollback shown, kept outside state: written during composition, read on exit. */
 private class Held {
@@ -398,7 +384,14 @@ private fun Ring(progress: Float, colour: Color, pulse: Boolean, center: @Compos
         }
         was = pulse
     }
-    Box(Modifier.size(168.dp).scale(scale.value), contentAlignment = Alignment.Center) {
+    // Read in the draw phase, so the pulse redraws one layer instead of recomposing every frame.
+    Box(
+        Modifier.size(168.dp).graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        },
+        contentAlignment = Alignment.Center
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             val w = 10.dp.toPx()
             drawCircle(track, style = Stroke(w))
@@ -488,9 +481,9 @@ private fun SetupStep(n: Int, title: String, hint: String, done: Boolean, action
 private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerRequest) -> Unit) {
     val ctx = LocalContext.current
     val sims = Model.sims
-    var current by remember { mutableIntStateOf(-1) }
+    var current by rememberSaveable { mutableIntStateOf(-1) }
     val sim = sims.firstOrNull { it.info.subId == current } ?: sims.firstOrNull()
-    var callCheck by remember { mutableStateOf(false) }
+    var callCheck by rememberSaveable { mutableStateOf(false) }
     val blocked = Model.blocked(ctx)
 
     Page(stringResource(R.string.app_name), onMenu = menu, onSettings = { go(Route.Settings) }) {
@@ -526,7 +519,8 @@ private fun HomeScreen(menu: () -> Unit, go: (Route) -> Unit, review: (BrokerReq
                     }
                 }
                 Spacer(Modifier.padding(top = 12.dp))
-                Tag(stringResource(Text.status(sim.status)), fg, bg)
+                // The owed tag and headline are the same words: say them once.
+                if (sim.status != SimStatus.OWED) Tag(stringResource(Text.status(sim.status)), fg, bg)
                 Text(
                     stringResource(
                         when (sim.status) {
@@ -717,7 +711,7 @@ private fun ReviewSheet(request: BrokerRequest, onDismiss: () -> Unit) {
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp)
-                ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply, keys.size)) }
+                ) { Text(if (selection == null) stringResource(R.string.r_clear) else stringResource(R.string.r_apply)) }
             }
         }
     }
@@ -789,6 +783,12 @@ private fun ApplyingScreen(run: RunState) {
             run.finished == null && run.write == StepState.FAILED && run.note != null ->
                 Primary(stringResource(R.string.ok)) { Model.clearRun() }
 
+            // Past the deadline with no result (the engine is busy or failed): never leave Brian stuck here.
+            left == 0 -> Primary(stringResource(R.string.ok)) {
+                Model.clearRun()
+                Model.refreshAsync(ctx)
+            }
+
             else -> Unit
         }
     }) {
@@ -821,7 +821,7 @@ private fun ApplyingScreen(run: RunState) {
             )
             Body(
                 when {
-                    passed -> stringResource(R.string.ap_your_turn_h)
+                    passed -> stringResource(R.string.ap_passed_h)
                     failed -> stringResource(R.string.ap_undoing_h)
                     else -> pluralStringResource(R.plurals.ap_sub, Motion.DEADLINE_S, Motion.DEADLINE_S)
                 },
@@ -979,7 +979,7 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     val stored = remember(subId, Model.sims) { Store.stored(subId)?.takeIf { sim.matches(it) } }
     val initial = stored?.let { BrokerContract.selection(it.request) } ?: Selection(emptySet())
     val preset = sim.preset
-    var sel by remember(subId) { mutableStateOf(initial) }
+    var sel by rememberSaveable(subId, stateSaver = SelectionSaver) { mutableStateOf(initial) }
     val changed = sel != initial
     val lockedUssd = preset != null
 
@@ -1034,6 +1034,9 @@ private fun SimSettingsScreen(subId: Int, back: () -> Unit, review: (BrokerReque
     }
 }
 
+/** The SIM-settings draft as its control mask, so rotation or a theme switch keeps unsaved edits. */
+private val SelectionSaver = Saver<Selection, Int>(save = { Controls.encode(it) }, restore = { Controls.decode(it) })
+
 @Composable
 private fun ToggleRow(t: Toggle, sel: Selection, locked: Boolean, onChange: (Boolean) -> Unit) {
     val enabled = !locked && Controls.parentOn(t, sel)
@@ -1055,9 +1058,10 @@ private fun SwitchRow(title: String, hint: String, on: Boolean, enabled: Boolean
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = enabled, role = Role.Switch) {
+            // toggleable, not clickable: TalkBack then says "on" or "off" for the whole row.
+            .toggleable(value = on, enabled = enabled, role = Role.Switch) {
                 view.buzz(if (on) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.TOGGLE_ON)
-                onChange(!on)
+                onChange(it)
             }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1080,12 +1084,22 @@ private fun SwitchRow(title: String, hint: String, on: Boolean, enabled: Boolean
 @Composable
 private fun HealthScreen(back: () -> Unit) {
     val ctx = LocalContext.current
-    var preview by remember { mutableStateOf<String?>(null) }
+    var preview by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val save =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
             val text = preview
-            if (uri != null && text != null) ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
             preview = null
+            if (uri != null && text != null) {
+                scope.launch {
+                    // A full disk or a provider that refuses says so, instead of crashing or saying nothing.
+                    val saved =
+                        withContext(Dispatchers.IO) {
+                            runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+                        }
+                    toast(ctx, if (saved) R.string.he_saved else R.string.he_save_failed)
+                }
+            }
         }
     val events = Model.events
     val sims = Model.sims
@@ -1118,7 +1132,11 @@ private fun HealthScreen(back: () -> Unit) {
             if (foreign.isEmpty()) stringResource(R.string.he_foreign_none) else stringResource(R.string.he_foreign_some, foreign.joinToString()),
             ok = foreign.isEmpty()
         )
-        HealthRow(stringResource(R.string.he_reapply), stringResource(if (Store.reapply) R.string.he_reapply_on else R.string.he_reapply_off), ok = true)
+        HealthRow(
+            stringResource(R.string.he_reapply),
+            stringResource(if (Store.reapply) R.string.he_reapply_on else R.string.he_reapply_off),
+            ok = if (Store.reapply) true else null
+        )
 
         Section(stringResource(R.string.he_not_tested))
         sims.forEach { s ->
@@ -1147,7 +1165,7 @@ private fun HealthScreen(back: () -> Unit) {
             )
         }
         HealthRow(stringResource(R.string.he_rcs), stringResource(R.string.he_rcs_h), ok = null)
-        OutlinedButton(onClick = { preview = report(ctx) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        OutlinedButton(onClick = { scope.launch { preview = withContext(Dispatchers.IO) { report(ctx) } } }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(R.string.he_report))
         }
     }

@@ -24,14 +24,15 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.core.net.toUri
 import java.security.MessageDigest
 import org.gachichio.pixelims.core.BrokerContract
@@ -50,6 +51,30 @@ sealed interface Route {
     data object Settings : Route
 
     data object Support : Route
+
+    /** One word per route, so the back stack survives rotation, a theme switch and process death. */
+    val key: String
+        get() = when (this) {
+            Setup -> "setup"
+            Home -> "home"
+            is SimSettings -> "sim:$subId"
+            Health -> "health"
+            Settings -> "settings"
+            Support -> "support"
+        }
+
+    companion object {
+        fun of(key: String): Route? = when {
+            key.startsWith("sim:") -> key.removePrefix("sim:").toIntOrNull()?.let(::SimSettings)
+            else -> listOf(Setup, Home, Health, Settings, Support).firstOrNull { it.key == key }
+        }
+
+        val StackSaver =
+            listSaver<SnapshotStateList<Route>, String>(
+                save = { stack -> stack.map { it.key } },
+                restore = { keys -> keys.mapNotNull(::of).ifEmpty { listOf(Home) }.toMutableStateList() }
+            )
+    }
 }
 
 /** Settings the UI must redraw on: theme and text size (designer §12). */
@@ -186,21 +211,18 @@ val RUNTIME_PERMISSIONS = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest
 
 @Composable
 fun AppRoot() {
-    val context = LocalContext.current
-    val stack = remember { mutableStateListOf<Route>(if (Store.setupDone) Route.Home else Route.Setup) }
-    var refreshTick by remember { mutableIntStateOf(0) }
-    val permissions =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            refreshTick++
-        }
-    LaunchedEffect(refreshTick) { Model.refreshAsync(context) }
+    val stack = rememberSaveable(saver = Route.StackSaver) { mutableStateListOf(if (Store.setupDone) Route.Home else Route.Setup) }
+    // The permission dialog pauses the activity, so onResume already reads the answer.
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
     fun go(r: Route) {
-        if (r == Route.Home) {
-            stack.clear()
-            stack.add(Route.Home)
-        } else {
-            stack.add(r)
+        when {
+            r == Route.Home -> {
+                stack.clear()
+                stack.add(Route.Home)
+            }
+
+            stack.last() != r -> stack.add(r) // the drawer's current item is not stacked twice
         }
     }
     BackHandler(enabled = stack.size > 1) { stack.removeAt(stack.lastIndex) }
