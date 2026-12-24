@@ -86,14 +86,19 @@ object Decisions {
         else -> ReapplyStep.APPLY
     }
 
+    /** Automatic re-apply failures in a row, across restarts, after which a set is deleted. */
+    const val MAX_REAPPLY_FAILURES = 3
+
     /**
-     * Whether a failed check keeps the stored set. A stopped job proved nothing; an automatic
-     * re-apply of a set that already passed once keeps it while this boot has tries left, since a
-     * slow modem after a restart is the likelier cause. Brian's own Apply, his report and the daily
-     * check's two failures always delete it.
+     * Whether a failed check keeps the stored set. A stopped job proved nothing. An automatic
+     * re-apply of a set that already passed once keeps it when IMS was only slow to come back
+     * after a restart (not registered, or unknown), for [MAX_REAPPLY_FAILURES] failures in a row
+     * across restarts. A USSD failure is the "calls are broken" signal and always deletes, as do
+     * Brian's own Apply or tap, his report and the daily check's two failures.
      */
-    fun keepStored(automatic: Boolean, reason: Reason, triesLeft: Boolean): Boolean =
-        reason == Reason.STOPPED || (automatic && triesLeft && reason != Reason.USER_REPORTED && reason != Reason.DAILY_CHECK_FAILED)
+    fun keepStored(automatic: Boolean, reason: Reason, failuresInARow: Int): Boolean =
+        reason == Reason.STOPPED ||
+            (automatic && failuresInARow < MAX_REAPPLY_FAILURES && (reason == Reason.IMS_NOT_REGISTERED || reason == Reason.COULD_NOT_VERIFY))
 
     /** What an owed clear does now. */
     enum class OwedStep { STOP, SKIP, CLEAR }

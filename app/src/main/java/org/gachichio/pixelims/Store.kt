@@ -76,7 +76,7 @@ object Store {
     /** Always deleted before a clear, so a rollback can never trigger its own re-apply (S4-7). */
     fun deleteStored(subId: Int) {
         file(subId).delete()
-        prefs.edit().remove(KEY_CHECKED + subId).apply()
+        prefs.edit().remove(KEY_CHECKED + subId).remove(KEY_REAPPLY_FAILS + subId).apply()
     }
 
     // ---- Brian's own call and SMS check (Active -> Checked) ----------------------------------
@@ -157,6 +157,11 @@ object Store {
 
     fun setDailyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_DAILY + subId, n).apply()
 
+    /** Automatic re-applies of a kept set that failed in a row, across restarts (Decisions.keepStored). */
+    fun reapplyFailures(subId: Int) = prefs.getInt(KEY_REAPPLY_FAILS + subId, 0)
+
+    fun setReapplyFailures(subId: Int, n: Int) = prefs.edit().putInt(KEY_REAPPLY_FAILS + subId, n).apply()
+
     // ---- History: last 50 outcomes ------------------------------------------------------------
 
     fun events(): List<ApplyEvent> = File(dir.parentFile, "events").takeIf { it.exists() }?.readLines()?.mapNotNull(ApplyEvent::decode).orEmpty()
@@ -207,6 +212,7 @@ object Store {
     private const val KEY_OWN_WRITE = "own_write"
     private const val KEY_GUARD = "guard."
     private const val KEY_DAILY = "daily."
+    private const val KEY_REAPPLY_FAILS = "reapply_fails."
     private const val KEY_UNDONE_SEEN = "undone_seen"
     private const val KEY_REAPPLY = "reapply"
     private const val KEY_THEME = "theme"

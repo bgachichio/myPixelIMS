@@ -53,9 +53,16 @@ object Engine {
      * Applies [request] to one SIM and verifies it. Returns the verdict (null: nothing was written).
      * [stopped] turns true when the job that started this run is stopped: the run stops checking and
      * goes to rollback (F5-2). It belongs to that run alone, so a stopped job never cuts short a run
-     * the user started.
+     * the user started. [automatic]: no one asked for this run (a tap on "Turn HD calls back on" is
+     * a REAPPLY that Brian asked for, so it is not automatic).
      */
-    fun apply(context: Context, request: BrokerRequest, trigger: Trigger, stopped: () -> Boolean = { false }): Verdict? {
+    fun apply(
+        context: Context,
+        request: BrokerRequest,
+        trigger: Trigger,
+        automatic: Boolean = trigger == Trigger.REAPPLY,
+        stopped: () -> Boolean = { false }
+    ): Verdict? {
         val sim = Phone.sim(context, request.subId)
         // Without calling access the balance check cannot run, so the write would always roll back.
         if (sim == null || (sim.checkCode != null && !Phone.canCall(context))) {
@@ -148,6 +155,7 @@ object Engine {
                     )
                 )
                 Store.setDailyFailures(sim.subId, 0)
+                Store.setReapplyFailures(sim.subId, 0)
                 DailyCheckJob.schedule(context)
                 if (trigger == Trigger.REAPPLY) {
                     // Nobody started this run on screen, so it leaves no screen behind.
@@ -161,8 +169,10 @@ object Engine {
             is Verdict.Fail -> {
                 Model.updateRun { it.copy(finished = outcome) }
                 // Undo it now; keep the set when the failure says nothing about it (Decisions.keepStored).
-                val triesLeft = (Store.guard(sim.subId)?.attempts ?: 0) < ReapplyGuard.MAX_ATTEMPTS_PER_BOOT
-                rollback(context, sim.subId, outcome.reason, detail, keepStored = Decisions.keepStored(trigger == Trigger.REAPPLY, outcome.reason, triesLeft))
+                val failures = if (automatic) Store.reapplyFailures(sim.subId) + 1 else 0
+                val keep = Decisions.keepStored(automatic, outcome.reason, failures)
+                if (keep && automatic) Store.setReapplyFailures(sim.subId, failures)
+                rollback(context, sim.subId, outcome.reason, detail, keepStored = keep)
                 // The Undone screen takes over and says why (mock-up screen 6).
                 Model.clearRun()
             }
@@ -243,7 +253,9 @@ object Engine {
             // A SIM that is out has nothing live to clear; its clear waits for it.
             when (Decisions.owedStep(ShizukuGate.status(context) == ShizukuGate.Status.READY, Phone.sim(context, subId) != null)) {
                 Decisions.OwedStep.STOP -> return
+
                 Decisions.OwedStep.SKIP -> continue
+
                 Decisions.OwedStep.CLEAR -> {
                     Model.markClearing(subId, true)
                     settle(context, subId)
@@ -279,6 +291,8 @@ object Engine {
     private fun clear(context: Context, subId: Int): Boolean {
         var wait = RETRY_FIRST_MS
         repeat(RETRY_TRIES) {
+            // Its own CARRIER_CONFIG_CHANGED must not start another round (a failing clear would loop).
+            Store.markOwnWrite()
             val result = ShizukuGate.withService(context) { BrokerRunner.run(it, BrokerRequest.Clear(subId)) }
             val error = result?.error
             when {
@@ -373,7 +387,7 @@ object Engine {
                 ReapplyStep.APPLY -> {
                     Store.saveGuard(stored.subId, ReapplyGuard.next(guard, boot, now))
                     if (stopped()) return false
-                    val outcome = apply(context, stored.request, Trigger.REAPPLY, stopped)
+                    val outcome = apply(context, stored.request, Trigger.REAPPLY, automatic = !byTap, stopped = stopped)
                     if (outcome == Verdict.Pass) passed = true
                     // Not applied, stopped, or failed with the set kept for another try: the notice stays.
                     if (outcome != Verdict.Pass && (outcome == null || Store.stored(stored.subId) != null)) allDone = false

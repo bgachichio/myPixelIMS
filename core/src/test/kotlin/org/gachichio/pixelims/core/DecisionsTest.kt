@@ -18,8 +18,7 @@ class CoverageTest {
     @Test fun wifiCallingAloneIsNotCellularService() =
         assertFalse(Decisions.inService(airplane = false, voiceInService = false, dataNetworkType = Decisions.NETWORK_IWLAN))
 
-    @Test fun noRadioIsNotInService() =
-        assertFalse(Decisions.inService(airplane = false, voiceInService = false, dataNetworkType = Decisions.NETWORK_UNKNOWN))
+    @Test fun noRadioIsNotInService() = assertFalse(Decisions.inService(airplane = false, voiceInService = false, dataNetworkType = Decisions.NETWORK_UNKNOWN))
 
     @Test fun cellularVoiceOrDataIsInService() {
         assertTrue(Decisions.inService(airplane = false, voiceInService = true, dataNetworkType = Decisions.NETWORK_UNKNOWN))
@@ -65,54 +64,56 @@ class ReapplyStepTest {
 }
 
 class KeepStoredTest {
+    private val max = Decisions.MAX_REAPPLY_FAILURES
+
     @Test fun aStoppedJobAlwaysKeepsTheSet() {
-        assertTrue(Decisions.keepStored(automatic = false, reason = Reason.STOPPED, triesLeft = false))
-        assertTrue(Decisions.keepStored(automatic = true, reason = Reason.STOPPED, triesLeft = false))
+        assertTrue(Decisions.keepStored(automatic = false, reason = Reason.STOPPED, failuresInARow = 0))
+        assertTrue(Decisions.keepStored(automatic = true, reason = Reason.STOPPED, failuresInARow = max))
     }
 
-    @Test fun aSlowModemAfterRestartKeepsTheSetWhileTriesRemain() {
-        listOf(Reason.IMS_NOT_REGISTERED, Reason.USSD_FAILED, Reason.COULD_NOT_VERIFY, Reason.BROKER_FAILED, Reason.DEADLINE).forEach {
-            assertTrue(it.name, Decisions.keepStored(automatic = true, reason = it, triesLeft = true))
-            assertFalse(it.name, Decisions.keepStored(automatic = true, reason = it, triesLeft = false))
+    @Test fun slowImsAfterRestartKeepsTheSetUntilTheThirdFailureInARow() {
+        listOf(Reason.IMS_NOT_REGISTERED, Reason.COULD_NOT_VERIFY).forEach {
+            assertTrue(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = max - 1))
+            assertFalse(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = max))
         }
     }
 
-    @Test fun brianOwnApplyReportAndDailyFailuresDelete() {
-        assertFalse(Decisions.keepStored(automatic = false, reason = Reason.IMS_NOT_REGISTERED, triesLeft = true))
-        assertFalse(Decisions.keepStored(automatic = true, reason = Reason.USER_REPORTED, triesLeft = true))
-        assertFalse(Decisions.keepStored(automatic = true, reason = Reason.DAILY_CHECK_FAILED, triesLeft = true))
+    @Test fun aFailedBalanceCheckOrBrokerFailureAlwaysDeletes() {
+        listOf(Reason.USSD_FAILED, Reason.BROKER_FAILED, Reason.DEADLINE, Reason.USER_REPORTED, Reason.DAILY_CHECK_FAILED).forEach {
+            assertFalse(it.name, Decisions.keepStored(automatic = true, reason = it, failuresInARow = 1))
+        }
     }
 
-    /** A restart: the first two re-applies fail on a slow modem, the third passes, and the set survives. */
-    @Test fun restartScenarioSurvivesTwoSlowFailures() {
-        var guard: ReapplyGuard.State? = null
+    @Test fun brianOwnApplyOrTapDeletes() = assertFalse(Decisions.keepStored(automatic = false, reason = Reason.IMS_NOT_REGISTERED, failuresInARow = 0))
+
+    /** Restarts: IMS is slow twice, then registers, and the set survives with its count back at 0. */
+    @Test fun restartScenarioSurvivesTwoSlowStarts() {
+        var fails = 0
         var stored = true
-        val results = listOf(false, false, true)
-        var now = 0L
-        for (passed in results) {
+        for (passed in listOf(false, false, true)) {
             assertTrue(stored)
-            assertTrue(ReapplyGuard.mayReapply(guard, 7, now))
-            guard = ReapplyGuard.next(guard, 7, now)
-            if (!passed) stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, guard.attempts < ReapplyGuard.MAX_ATTEMPTS_PER_BOOT)
-            now += ReapplyGuard.MIN_INTERVAL_MS
+            if (passed) {
+                fails = 0
+            } else {
+                fails++
+                stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, fails)
+            }
         }
         assertTrue(stored)
+        assertEquals(0, fails)
     }
 
-    /** A set that never registers is tried 3 times in a boot, then deleted: no endless loop. */
-    @Test fun aSetThatNeverWorksIsDeletedAfterTheThirdTry() {
-        var guard: ReapplyGuard.State? = null
+    /** A set that never registers, one try per restart: deleted at the third restart, never looping. */
+    @Test fun aSetThatNeverRegistersIsDeletedAtTheThirdRestart() {
+        var fails = 0
         var stored = true
-        var now = 0L
-        var tries = 0
-        while (stored && ReapplyGuard.mayReapply(guard, 7, now)) {
-            guard = ReapplyGuard.next(guard, 7, now)
-            tries++
-            stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, guard.attempts < ReapplyGuard.MAX_ATTEMPTS_PER_BOOT)
-            now += ReapplyGuard.MIN_INTERVAL_MS
+        var restarts = 0
+        while (stored) {
+            restarts++
+            fails++
+            stored = Decisions.keepStored(true, Reason.IMS_NOT_REGISTERED, fails)
         }
-        assertEquals(3, tries)
-        assertFalse(stored)
+        assertEquals(max, restarts)
     }
 }
 

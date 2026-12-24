@@ -99,7 +99,8 @@ if [ $# -ge 1 ]; then
   # R8 cannot see the hidden watcher superclass: the broker's result method must survive by name,
   # or every Apply in the release build ends without a result.
   dex=$(unzip -p "$apk" 'classes*.dex' | tr -c '[:print:]' '\n')
-  if echo "$dex" | grep -q 'org/gachichio/pixelims/privileged/BrokerWatcher' && echo "$dex" | grep -qx 'instrumentationFinished'; then
+  # Here-strings, not pipes: grep -q stops early, and under pipefail the writer's SIGPIPE would fail the check.
+  if grep -q 'org/gachichio/pixelims/privileged/BrokerWatcher' <<< "$dex" && grep -qx 'instrumentationFinished' <<< "$dex"; then
     ok "R8 kept BrokerWatcher.instrumentationFinished"
   else bad "R8 removed or renamed the broker's result watcher"; fi
 else

@@ -112,12 +112,9 @@ class BrokerInstrumentation : Instrumentation() {
 
         if (done.get()) return ERR_TIMEOUT
         // A call (an emergency call too) that began during the writes keeps its IMS: no reset under it.
-        // The new values still land; the IMS check decides whether they registered.
-        val ecbmNow = TelephonyManager::class.java.getMethod("getEmergencyCallbackMode").invoke(tm) as Boolean
-        if (ctx.getSystemService(TelecomManager::class.java).isInCall || ecbmNow) {
-            Log.w(TAG, "call began during the write: IMS reset skipped")
-            return null
-        }
+        // The values landed unchecked, so this is a failure (touched): the app undoes it after hang-up.
+        if (ctx.getSystemService(TelecomManager::class.java).isInCall) return ERR_IN_CALL
+        if (TelephonyManager::class.java.getMethod("getEmergencyCallbackMode").invoke(tm) as Boolean) return ERR_ECBM
         ITelephony.Stub.asInterface(ServiceManager.getService("phone")).resetIms(slot)
         Log.i(TAG, "wrote ${keys.size} keys on subId ${request.subId}")
         return null

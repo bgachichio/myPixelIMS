@@ -4,7 +4,7 @@
 # Refuses, and signs nothing, unless every check passes:
 #   1. the tag is an SSH-signed tag by an allowed signer, on origin/main;
 #   2. every commit since the previous v* tag is signed by an allowed signer;
-#   3. Shizuku's certificate is pinned at that tag, and the gate's build check passed on its commit;
+#   3. Shizuku's certificate is pinned at that tag, and every gate check (build, osv, gitleaks, codeql, zizmor) passed on its commit;
 #   4. the unsigned APK on the draft release carries a provenance attestation from release.yml
 #      for exactly that tag and commit.
 set -euo pipefail
